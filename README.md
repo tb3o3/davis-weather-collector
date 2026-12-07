@@ -2,6 +2,8 @@
 # Davis Weather Collector
 
 **Versione:** 0.1.0
+**Autore:** Davide Spaccatrosi
+**Copyright © 2026 Davide Spaccatrosi**
 
 Davis Weather Collector è un servizio leggero per acquisire localmente i dati meteorologici di una stazione Davis Vantage Vue tramite datalogger WeatherLink IP.
 
@@ -136,7 +138,7 @@ I test utilizzano campioni e simulazioni locali e non richiedono un collegamento
 
 ## Aggiornamenti
 
-Il progetto utilizzerà un repository GitHub privato come fonte ufficiale del software.
+Il progetto utilizza GitHub come fonte ufficiale del software.
 
 Il comando di aggiornamento previsto sarà:
 
@@ -159,8 +161,8 @@ Gli aggiornamenti dei pacchetti Debian saranno gestiti separatamente.
 - Il repository non deve contenere configurazioni personali.
 - `app/config/config.yaml` è escluso da Git.
 - Le credenziali MQTT non devono essere pubblicate.
-- L'accesso GitHub dal dispositivo sarà effettuato tramite chiave SSH dedicata in sola lettura.
 - Il collector non deve modificare la configurazione del datalogger.
+- Le chiavi e le credenziali di accesso non devono essere inserite nel codice sorgente.
 
 ## Stato del progetto
 
@@ -172,4 +174,12 @@ La validazione completa delle misurazioni e dell'esecuzione continuativa nell'am
 
 ## Licenza
 
-Repository privato. Tutti i diritti riservati.
+Questo progetto è distribuito secondo i termini della **GNU General Public License versione 3.0 (GPL-3.0-only)**.
+
+**Copyright © 2026 Davide Spaccatrosi.**
+
+È consentito utilizzare, studiare, modificare e ridistribuire il software nel rispetto delle condizioni della licenza GPL-3.0-only.
+
+Il testo integrale della licenza è disponibile nel file `LICENSE` incluso nel repository.
+
+Consultare il file `LICENSE` per conoscere tutti i diritti e gli obblighi applicabili.

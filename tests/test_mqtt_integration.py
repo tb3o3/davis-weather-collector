@@ -20,7 +20,7 @@ class TestMqttIntegration(unittest.TestCase):
 
         self.config = {
             "enabled": True,
-            "host": "10.0.0.20",
+            "host": "192.0.2.20",
             "port": 1883,
             "username": None,
             "password": None,

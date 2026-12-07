@@ -14,7 +14,7 @@ class TestCollectorService(unittest.TestCase):
     def setUp(self):
         self.config = {
             "weatherlink": {
-                "host": "10.0.0.8",
+                "host": "192.0.2.10",
                 "port": 22222,
                 "timeout": 3.0,
             },
@@ -61,7 +61,7 @@ class TestCollectorService(unittest.TestCase):
 
         self.assertEqual(result, 0)
         receive.assert_called_once_with(
-            host="10.0.0.8",
+            host="192.0.2.10",
             port=22222,
             timeout=3.0,
         )
@@ -115,7 +115,7 @@ class TestCollectorService(unittest.TestCase):
     ):
         self.config["mqtt"] = {
             "enabled": True,
-            "host": "10.0.0.20",
+            "host": "192.0.2.20",
             "port": 1883,
             "username": None,
             "password": None,
@@ -173,7 +173,7 @@ class TestCollectorService(unittest.TestCase):
     ):
         self.config["mqtt"] = {
             "enabled": True,
-            "host": "10.0.0.20",
+            "host": "192.0.2.20",
             "port": 1883,
             "username": None,
             "password": None,

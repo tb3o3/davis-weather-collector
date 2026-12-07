@@ -28,14 +28,14 @@ class TestDavisConnection(unittest.TestCase):
         ]
         mock_create.return_value.__enter__.return_value = connection
 
-        result = receive_loop2_packet("10.0.0.8", 22222)
+        result = receive_loop2_packet("192.0.2.10", 22222)
 
         self.assertEqual(result, self.packet)
         self.assertEqual(len(result), EXPECTED_PACKET_LENGTH)
 
         connection.sendall.assert_called_once_with(LOOP2_COMMAND)
         mock_create.assert_called_once_with(
-            ("10.0.0.8", 22222),
+            ("192.0.2.10", 22222),
             timeout=3.0,
         )
         mock_create.return_value.__exit__.assert_called_once()
@@ -50,7 +50,7 @@ class TestDavisConnection(unittest.TestCase):
         mock_create.return_value.__enter__.return_value = connection
 
         with self.assertRaises(DavisPacketReceiveError):
-            receive_loop2_packet("10.0.0.8", 22222)
+            receive_loop2_packet("192.0.2.10", 22222)
 
         mock_create.return_value.__exit__.assert_called_once()
 
@@ -61,7 +61,7 @@ class TestDavisConnection(unittest.TestCase):
         mock_create.return_value.__enter__.return_value = connection
 
         with self.assertRaises(DavisTimeoutError):
-            receive_loop2_packet("10.0.0.8", 22222)
+            receive_loop2_packet("192.0.2.10", 22222)
 
         mock_create.return_value.__exit__.assert_called_once()
 
@@ -70,7 +70,7 @@ class TestDavisConnection(unittest.TestCase):
         mock_create.side_effect = OSError("Connection refused")
 
         with self.assertRaises(DavisConnectionError):
-            receive_loop2_packet("10.0.0.8", 22222)
+            receive_loop2_packet("192.0.2.10", 22222)
 
     def test_invalid_host(self):
         with self.assertRaises(ValueError):
@@ -78,11 +78,11 @@ class TestDavisConnection(unittest.TestCase):
 
     def test_invalid_port(self):
         with self.assertRaises(ValueError):
-            receive_loop2_packet("10.0.0.8", 0)
+            receive_loop2_packet("192.0.2.10", 0)
 
     def test_invalid_timeout(self):
         with self.assertRaises(ValueError):
-            receive_loop2_packet("10.0.0.8", 22222, timeout=0)
+            receive_loop2_packet("192.0.2.10", 22222, timeout=0)
 
     @patch("app.collector.connection.socket.create_connection")
     def test_command_sent_only_once(self, mock_create):
@@ -90,7 +90,7 @@ class TestDavisConnection(unittest.TestCase):
         connection.recv.return_value = self.packet
         mock_create.return_value.__enter__.return_value = connection
 
-        receive_loop2_packet("10.0.0.8", 22222)
+        receive_loop2_packet("192.0.2.10", 22222)
 
         connection.sendall.assert_called_once_with(LOOP2_COMMAND)
 

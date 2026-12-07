@@ -32,7 +32,7 @@ class TestSaveCapture(unittest.TestCase):
 
         self.config = {
             "weatherlink": {
-                "host": "10.0.0.8",
+                "host": "192.0.2.10",
                 "port": 22222,
                 "timeout": 3.0,
             },
@@ -83,7 +83,7 @@ class TestSaveCapture(unittest.TestCase):
 
             self.assertEqual(
                 saved["capture"]["host"],
-                "10.0.0.8",
+                "192.0.2.10",
             )
 
             self.assertEqual(
