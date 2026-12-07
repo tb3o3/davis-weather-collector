@@ -1,8 +1,7 @@
-
 # Changelog
 
 Tutte le modifiche significative al progetto Davis Weather Collector
-saranno documentate in questo file.
+sono documentate in questo file.
 
 Il formato segue le convenzioni di Keep a Changelog.
 Le versioni utilizzano Semantic Versioning.
@@ -20,3 +19,9 @@ Le versioni utilizzano Semantic Versioning.
 - Servizio continuativo con gestione degli errori.
 - Test automatici per collector, protocollo, sensori e MQTT.
 - Prima unità systemd per Debian.
+- Installer automatico per la creazione di container LXC Debian 13 su Proxmox VE.
+- Installer applicativo per Debian 13.
+- Configurazione automatica dell'utente di servizio e dell'ambiente virtuale Python.
+- Installazione delle dipendenze tramite requirements.lock.
+- Installazione e verifica del servizio systemd.
+- Documentazione della procedura di installazione.
