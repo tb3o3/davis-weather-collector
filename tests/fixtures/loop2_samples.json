@@ -1,0 +1,40 @@
+
+{
+  "samples": [
+    {
+      "id": "vantage_vue_loop2_001",
+      "description": "Prima acquisizione reale verificata con la console Davis",
+      "station": {
+        "model": "Davis Vantage Vue",
+        "logger": "WeatherLink IP",
+        "firmware": "2.14",
+        "protocol": "LOOP2"
+      },
+      "capture": {
+        "command": "LPS 2 1",
+        "host": "10.0.0.8",
+        "port": 22222,
+        "expected_length": 100,
+        "ack": "06"
+      },
+      "raw_hex": "06 4c 4f 4f ec 01 ff 7f 5b 76 c1 02 30 14 02 00 ff 51 00 00 00 00 00 00 00 68 01 ff 7f ff 7f 29 00 ff 40 ff 34 00 35 00 ff 7f 00 00 ff ff 7f 00 00 ff ff 00 00 00 00 00 00 00 00 00 00 02 00 00 d3 ff 14 75 14 75 55 76 ff 09 09 13 14 0e 0e 06 09 0d 0d 0c ff 7f ff 7f ff 7f ff 7f ff 7f ff 7f 0a 0d 4c 80",
+      "console_observations": {
+        "temperature_outdoor_c": 11.8,
+        "humidity_outdoor_percent": 64,
+        "pressure_hpa": 1026.0,
+        "temperature_indoor_c": 21.6,
+        "humidity_indoor_percent": 48,
+        "wind_speed_kmh": 0,
+        "wind_direction": "Variabile tra N, NE ed E",
+        "gust": null,
+        "rain": null
+      },
+      "validation": {
+        "console_compared": true,
+        "crc_verified": true,
+        "decoder_verified": true,
+        "notes": "Campione reale acquisito dalla Davis Vantage Vue. CRC verificato con residuo 0x0000. Decoder verificato tramite test automatici. Non tutti i singoli campi sono stati confrontati sperimentalmente con la console."
+      }
+    }
+  ]
+}

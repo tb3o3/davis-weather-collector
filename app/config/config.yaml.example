@@ -1,0 +1,24 @@
+weatherlink:
+  host: "192.0.2.10"
+  port: 22222
+  timeout: 3.0
+
+sensors:
+  rain_resolution_mm: 0.2
+
+mqtt:
+  enabled: false
+  host: null
+  port: 1883
+  username: null
+  password: null
+  client_id: "davis-weather-collector"
+  topic_prefix: "davis_vantage_vue"
+  discovery_prefix: "homeassistant"
+  qos: 1
+  retain: true
+  keepalive: 30
+  connect_timeout: 10
+
+collector:
+  interval_seconds: 60

@@ -1,0 +1,35 @@
+[Unit]
+Description=Davis Weather Collector
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+
+User=davis
+Group=davis
+
+WorkingDirectory=/opt/davis-weather-collector
+
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+ExecStart=/opt/davis-weather-collector/.venv/bin/python -m app.collector.service
+
+Restart=on-failure
+RestartSec=10
+
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=davis-weather-collector
+
+[Install]
+WantedBy=multi-user.target
