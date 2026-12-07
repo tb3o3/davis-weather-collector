@@ -6,6 +6,16 @@ sono documentate in questo file.
 Il formato segue le convenzioni di Keep a Changelog.
 Le versioni utilizzano Semantic Versioning.
 
+## [Unreleased]
+
+### Added
+- Conversione dell'evapotraspirazione giornaliera (Daily ET)
+  da millesimi di pollice a millimetri.
+- Test automatici per la conversione ET e la gestione dei valori non validi.
+
+### Documentation
+- Aggiornata la documentazione del protocollo LOOP2 per Daily ET.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added

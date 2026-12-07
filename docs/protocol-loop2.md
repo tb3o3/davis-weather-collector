@@ -272,7 +272,10 @@ La risoluzione attualmente presente nella configurazione del progetto è provvis
 
 8.5 Evapotraspirazione
 
-Il campo Daily ET è espresso in millesimi di pollice (0,001 in), secondo la documentazione Davis.
+Il campo Daily ET è espresso in millesimi di pollice (0,001 in),
+secondo la documentazione Davis.
+
+Conversione in pollici:
 
 pollici = valore_raw / 1000
 
@@ -280,7 +283,22 @@ Conversione in millimetri:
 
 mm = (valore_raw / 1000) * 25.4
 
-La conversione è documentata; la validazione sperimentale del campo è ancora da effettuare.
+Nel collector il valore viene esposto attraverso:
+- `daily_et_raw`: valore originale ricevuto dal datalogger;
+- `daily_et_mm`: valore convertito in millimetri.
+
+La conversione software accetta valori interi non negativi.
+I valori non validi restituiscono `None`.
+
+Test di riferimento:
+- valore grezzo: 100;
+- risultato: 2,54 mm.
+
+Non essendo documentato in questa sezione un valore sentinella
+specifico per Daily ET, non vengono applicate esclusioni aggiuntive.
+
+La conversione è verificata dai test automatici.
+La validazione sperimentale del campo sulla stazione resta da effettuare.
 
 9. Pressione barometrica
 

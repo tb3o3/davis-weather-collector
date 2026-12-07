@@ -147,6 +147,21 @@ class TestDavisSensors(unittest.TestCase):
 
         self.assertEqual(data["daily_rain_mm"], 5.08)
 
+    def test_daily_et_conversion(self):
+        data = convert_loop2_sensors(self.raw_data)
+
+        self.assertEqual(data["daily_et_mm"], 2.54)
+
+    def test_daily_et_invalid_values(self):
+        for raw in (-1, 1.5, None, "100", True):
+            with self.subTest(raw=raw):
+                data = dict(self.raw_data)
+                data["daily_et_raw"] = raw
+
+                converted = convert_loop2_sensors(data)
+
+                self.assertIsNone(converted["daily_et_mm"])
+
     def test_pressure_variants(self):
         data = convert_loop2_sensors(self.raw_data)
 

@@ -89,6 +89,12 @@ def _rain_mm(raw: Any, resolution_mm: float) -> float | None:
 
     return round(raw * resolution_mm, 3)
 
+def _evapotranspiration_mm(raw: Any) -> float | None:
+    """Converte l'evapotraspirazione da millesimi di pollice a mm."""
+    if not _is_integer(raw) or raw < 0:
+        return None
+
+    return round((raw / 1000) * 25.4, 3)
 
 def _valid_resolution(value: Any) -> bool:
     """Verifica la risoluzione configurata del pluviometro."""
@@ -189,6 +195,11 @@ def convert_loop2_sensors(
         ),
         "rain_24hour_mm": _rain_mm(
             data.get("rain_24hour_raw"), rain_resolution_mm
+        ),
+
+        # Evapotraspirazione
+        "daily_et_mm": _evapotranspiration_mm(
+            data.get("daily_et_raw")
         ),
 
         # Radiazione e UV
