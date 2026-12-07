@@ -43,6 +43,12 @@ def _derived_temperature_f_to_c(raw: Any) -> float | None:
 
     return round((raw - 32) * FAHRENHEIT_TO_CELSIUS, 2)
 
+def _thsw_temperature_f_to_c(raw: Any) -> float | None:
+    """Converte THSW applicando la regola missing-data di WeeWX."""
+    if not _is_integer(raw) or (raw & 0xFF) == 0xFF:
+        return None
+
+    return _derived_temperature_f_to_c(raw)
 
 def _humidity_pct(raw: Any) -> int | None:
     """Valida l'umidità relativa."""
@@ -173,7 +179,7 @@ def convert_loop2_sensors(
         "wind_chill_c": _derived_temperature_f_to_c(
             data.get("wind_chill_raw_f")
         ),
-        "thsw_index_c": _derived_temperature_f_to_c(
+        "thsw_index_c": _thsw_temperature_f_to_c(
             data.get("thsw_index_raw_f")
         ),
 

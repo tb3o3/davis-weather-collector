@@ -217,7 +217,7 @@ Il valore speciale di assenza dati deve essere interpretato in funzione del camp
 
 Per Dew Point, Heat Index, Wind Chill e THSW, il valore 255 indica dati non disponibili secondo il manuale.
 
-Il valore 0x7FFF osservato nel campo THSW del campione reale deve essere mantenuto come caso documentato da approfondire, senza generalizzare il comportamento agli altri campi termici.
+**Gestione dei valori mancanti:** il collector adotta la logica del driver WeeWX: THSW viene considerato non disponibile quando il byte meno significativo del valore grezzo è `0xFF`. Questa condizione intercetta anche il valore `0x7FFF` osservato nel campione LOOP2.
 
 8. Conversioni delle unità
 

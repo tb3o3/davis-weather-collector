@@ -8,6 +8,9 @@ Le versioni utilizzano Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+- Allineata la gestione dei valori THSW mancanti al comportamento del driver WeeWX: il campo viene considerato non disponibile quando il byte meno significativo vale `0xFF`.
+
 ### Added
 - Conversione dell'evapotraspirazione giornaliera (Daily ET)
   da millesimi di pollice a millimetri.

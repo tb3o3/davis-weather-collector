@@ -115,6 +115,24 @@ class TestDavisSensors(unittest.TestCase):
         self.assertEqual(data["wind_chill_c"], 11.67)
         self.assertEqual(data["thsw_index_c"], 15.56)
 
+    def test_thsw_missing_values_weewx_compatibility(self):
+        for raw_value in (255, 511, 32767, 65535):
+            with self.subTest(raw_value=raw_value):
+                raw = dict(self.raw_data)
+                raw["thsw_index_raw_f"] = raw_value
+
+                data = convert_loop2_sensors(raw)
+
+                self.assertIsNone(data["thsw_index_c"])
+
+    def test_thsw_valid_value(self):
+        raw = dict(self.raw_data)
+        raw["thsw_index_raw_f"] = 60
+
+        data = convert_loop2_sensors(raw)
+
+        self.assertEqual(data["thsw_index_c"], 15.56)
+
     def test_missing_derived_temperatures(self):
         raw = dict(self.raw_data)
         raw["dew_point_raw_f"] = 255
