@@ -197,7 +197,7 @@ class MqttPublisher:
                 if reason_code == 0:
                     self.connected.set()
                 else:
-                    self.connected.set()
+                    self.connected.clear()
 
             self.client.on_connect = on_connect
             self.client.connect(

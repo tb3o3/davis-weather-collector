@@ -194,9 +194,10 @@ class TestCollectorService(unittest.TestCase):
         publisher.client = MagicMock()
         publisher.client.is_connected.return_value = False
 
-        publisher.publish_measurements.side_effect = RuntimeError(
-            "Errore simulato"
-        )
+        publisher.publish_measurements.side_effect = [
+            RuntimeError("Errore simulato"),
+            None,
+        ]
 
         stop_event = MagicMock()
         stop_event.is_set.return_value = False
@@ -215,6 +216,8 @@ class TestCollectorService(unittest.TestCase):
             2,
         )
 
+        self.assertEqual(publisher.connect.call_count, 2)
+        publisher.disconnect.assert_called()
 
 if __name__ == "__main__":
     unittest.main()

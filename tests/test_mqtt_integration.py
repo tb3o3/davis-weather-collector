@@ -98,6 +98,30 @@ class TestMqttIntegration(unittest.TestCase):
         self.assertFalse(result)
         self.assertIn("Configurazione non valida", stderr.getvalue())
 
+    def test_publish_error_does_not_propagate(self):
+        stderr = io.StringIO()
+
+        with (
+            patch("app.collector.main.MqttPublisher") as publisher_class,
+            contextlib.redirect_stderr(stderr),
+        ):
+            publisher = publisher_class.return_value
+            publisher.publish_measurements.side_effect = MqttError(
+                "Errore durante la pubblicazione"
+            )
+
+            result = publish_mqtt_measurements(
+                self.metrics,
+                self.config,
+            )
+
+        self.assertFalse(result)
+        self.assertIn(
+            "Errore durante la pubblicazione",
+            stderr.getvalue(),
+        )
+        publisher.connect.assert_called_once()
+        publisher.disconnect.assert_called_once()
 
 if __name__ == "__main__":
     unittest.main()

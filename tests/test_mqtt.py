@@ -258,6 +258,35 @@ class TestMqttPublisher(unittest.TestCase):
 
         self.assertIsNone(self.publisher.client)
 
+    @patch("app.mqtt.publisher.mqtt.Client")
+    def test_connection_rejected(self, mock_client):
+        self.publisher.connect_timeout = 0.1
+        client = mock_client.return_value
+        client.is_connected.return_value = False
+
+        def connect_side_effect(*args, **kwargs):
+            client.on_connect(client, None, {}, 5, None)
+
+        client.connect.side_effect = connect_side_effect
+
+        with self.assertRaises(MqttError):
+            self.publisher.connect()
+
+        client.loop_stop.assert_called_once()
+        self.assertIsNone(self.publisher.client)
+
+    @patch("app.mqtt.publisher.mqtt.Client")
+    def test_last_will_configuration(self, mock_client):
+        client = self.prepare_client(mock_client)
+
+        self.publisher.connect()
+
+        client.will_set.assert_called_once_with(
+            "davis_vantage_vue/availability",
+            payload="offline",
+            qos=1,
+            retain=True,
+        )
 
 if __name__ == "__main__":
     unittest.main()
