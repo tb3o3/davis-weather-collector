@@ -10,6 +10,8 @@ Le versioni utilizzano Semantic Versioning.
 
 ### Changed
 - Allineata la gestione dei valori THSW mancanti al comportamento del driver WeeWX: il campo viene considerato non disponibile quando il byte meno significativo vale `0xFF`.
+- Aggiornato l'installer applicativo per escludere la cartella `tests/` dall'installazione nel container.
+- Aggiornata la documentazione README per riflettere la procedura di installazione effettiva, le verifiche disponibili e la struttura del progetto.
 
 ### Added
 - Conversione dell'evapotraspirazione giornaliera (Daily ET)
@@ -18,6 +20,8 @@ Le versioni utilizzano Semantic Versioning.
 
 ### Documentation
 - Aggiornata la documentazione del protocollo LOOP2 per Daily ET.
+- Aggiornate le istruzioni per l'installazione manuale su Debian 13 e tramite Proxmox VE.
+- Chiarita la distinzione tra test disponibili nell'ambiente di sviluppo e componenti installati nel container.
 
 ## [0.1.0] - 2026-12-07
 

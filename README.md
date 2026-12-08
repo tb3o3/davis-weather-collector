@@ -1,16 +1,18 @@
 # Davis Weather Collector
 
 **Versione:** 0.1.0
-
 **Autore:** Davide Spaccatrosi
-
 **Copyright © 2026 Davide Spaccatrosi**
 
 Davis Weather Collector è un servizio leggero per acquisire localmente i dati meteorologici di una stazione Davis Vantage Vue tramite datalogger WeatherLink IP.
 
-I dati possono essere convertiti in unità metriche e pubblicati su MQTT, con supporto Home Assistant MQTT Discovery.
+I dati vengono decodificati, convertiti in unità metriche e possono essere pubblicati su MQTT, con supporto Home Assistant MQTT Discovery.
 
-## Obiettivi
+Il progetto è progettato per essere installato in un container LXC Debian 13 non privilegiato su Proxmox VE. È disponibile anche una procedura di installazione manuale su Debian 13.
+
+---
+
+## 1. Obiettivi
 
 - Acquisire i dati direttamente dal WeatherLink IP tramite rete Ethernet.
 - Decodificare i pacchetti Davis LOOP2.
@@ -20,47 +22,265 @@ I dati possono essere convertiti in unità metriche e pubblicati su MQTT, con su
 - Integrare automaticamente i sensori in Home Assistant.
 - Mantenere invariato il normale funzionamento e l'upload verso il cloud Davis.
 
-## Architettura
+## 2. Architettura
 
 Il collector utilizza connessioni TCP brevi al datalogger:
 
-1. Apertura della connessione.
-2. Invio del comando di acquisizione LOOP2.
-3. Ricezione del singolo pacchetto.
-4. Verifica della lunghezza e del CRC.
-5. Decodifica e conversione delle misurazioni.
-6. Chiusura della connessione.
-7. Pubblicazione MQTT, se abilitata.
+1. Apertura della connessione TCP.
+2. Invio del comando LOOP2.
+3. Ricezione del pacchetto.
+4. Verifica della struttura e della lunghezza.
+5. Verifica CRC.
+6. Decodifica e conversione delle misurazioni.
+7. Chiusura della connessione.
+8. Pubblicazione MQTT, se abilitata.
 
 Il servizio ripete il ciclo secondo l'intervallo configurato.
 
 Non vengono modificati i parametri del datalogger e non viene sostituito il servizio cloud Davis.
 
-## Requisiti
+L'acquisizione locale è indipendente dall'upload originale Davis. La compatibilità operativa nell'impianto reale deve comunque essere verificata durante la prima messa in esercizio.
 
-- Proxmox VE per l'installazione automatizzata tramite container LXC.
+## 3. Requisiti
+
+### 3.1 Installazione su Proxmox VE
+
+- Proxmox VE.
+- Accesso amministrativo al nodo Proxmox tramite utente root.
+- Connessione Internet dal nodo Proxmox.
+- Git installato sul nodo Proxmox.
+- Storage disponibile per il container e per il template Debian.
+- Bridge di rete configurato.
+- DNS e accesso Internet dal container durante l'installazione.
+
+### 3.2 Ambiente applicativo
+
 - Debian 13.
-- Container LXC non privilegiato.
+- Architettura AMD64.
+- Container LXC non privilegiato, se installato su Proxmox.
 - Python 3 con supporto virtual environment.
 - Accesso TCP al WeatherLink IP sulla porta configurata.
 - Broker MQTT, facoltativo.
 - systemd per l'esecuzione come servizio.
 
-## Configurazione
+## 4. Installazione su Proxmox VE
 
-La configurazione si trova in:
+L'installazione automatizzata è suddivisa in due fasi:
 
-`app/config/config.yaml`
+1. Creazione e configurazione del container LXC su Proxmox.
+2. Installazione dell'applicazione all'interno del container.
 
-Creare il file partendo dall'esempio:
+La procedura utilizza due script distinti:
+
+- `install.sh`: eseguito sul nodo Proxmox.
+- `install-container.sh`: eseguito all'interno del container Debian 13.
+
+### 4.1 Preparazione del nodo Proxmox
+
+Accedere alla shell del nodo Proxmox con l'utente root.
+
+Se Git non è già installato, eseguire:
 
 ```bash
-cp app/config/config.yaml.example app/config/config.yaml
+apt update
+apt install -y git
 ```
 
-Modificare i parametri secondo il proprio ambiente.
+Scaricare il repository ufficiale:
 
-### WeatherLink IP
+```bash
+git clone https://github.com/tb3o3/davis-weather-collector.git
+```
+
+Entrare nella directory del progetto:
+
+```bash
+cd davis-weather-collector
+```
+
+### 4.2 Avvio dell'installer Proxmox
+
+Eseguire:
+
+```bash
+bash install.sh
+```
+
+Lo script verifica la disponibilità dei comandi necessari e l'ambiente Proxmox.
+
+L'esecuzione richiede i privilegi di root.
+
+### 4.3 Modalità di installazione
+
+L'installer dispone di due modalità.
+
+**Modalità predefinita**
+
+Utilizza i valori consigliati dal progetto e individua automaticamente le risorse disponibili sul nodo Proxmox.
+
+**Modalità avanzata**
+
+Permette di personalizzare i parametri del container, compresa la configurazione di rete con indirizzo IPv4 statico.
+
+### 4.4 Parametri predefiniti
+
+| Risorsa | Valore |
+|---|---|
+| Hostname | `davis-weather` |
+| Sistema operativo | Debian 13 |
+| Architettura | AMD64 |
+| CPU | 1 core |
+| RAM | 512 MB |
+| Swap | 512 MB |
+| Disco | 4 GB |
+| Storage container preferito | `vgvm` |
+| Storage template preferito | `local` |
+| Bridge preferito | `vmbr0` |
+| Rete | DHCP |
+| Container | Non privilegiato |
+| Avvio automatico LXC | Abilitato |
+| Avvio automatico collector | Disabilitato |
+
+Gli storage e il bridge indicati sono preferenze predefinite. Se non risultano disponibili o compatibili, lo script seleziona un'alternativa tra quelle rilevate.
+
+I parametri possono essere personalizzati attraverso la modalità avanzata.
+
+In modalità avanzata è possibile selezionare:
+
+- Storage per il disco del container.
+- Storage per il template Debian.
+- Bridge di rete.
+- CTID.
+- Nome del container.
+- CPU.
+- Memoria RAM.
+- Swap.
+- Dimensione del disco.
+- Configurazione di rete DHCP o IPv4 statica.
+
+L'indirizzo IPv4 e il gateway vengono verificati prima della creazione del container.
+
+### 4.5 Creazione del container e installazione applicativa
+
+Dopo la conferma dei parametri, `install.sh`:
+
+- Individua il template Debian 13 standard AMD64.
+- Scarica il template, se non è già presente.
+- Crea il container LXC non privilegiato.
+- Configura la rete.
+- Abilita l'avvio automatico del container.
+- Avvia il container.
+- Verifica la disponibilità DNS.
+- Scarica `install-container.sh` dal repository GitHub.
+- Verifica la sintassi dello script applicativo.
+- Trasferisce ed esegue l'installer all'interno del container.
+- Verifica il completamento dell'installazione.
+
+L'installazione applicativa viene eseguita automaticamente all'interno del container.
+
+Non è necessario eseguire manualmente una seconda installazione quando si utilizza la procedura completa su Proxmox.
+
+Se la procedura viene interrotta dopo la creazione del container, lo script segnala che il container potrebbe essere stato creato parzialmente. Non lo elimina automaticamente: occorre verificarne lo stato prima di riprendere o ripetere l'installazione.
+
+## 5. Installazione manuale su Debian 13
+
+È possibile installare l'applicazione anche in un container Debian 13 creato manualmente o su un sistema Debian 13 compatibile.
+
+Accedere al sistema come root.
+
+Installare gli strumenti necessari:
+
+```bash
+apt update
+apt install -y ca-certificates curl
+```
+
+Scaricare l'installer applicativo:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tb3o3/davis-weather-collector/main/install-container.sh -o /root/install-container.sh
+```
+
+Eseguire:
+
+```bash
+bash /root/install-container.sh
+```
+
+Lo script verifica che il sistema sia Debian 13 e che venga eseguito con privilegi root.
+
+Installa le dipendenze di sistema, clona il repository GitHub e prepara l'ambiente applicativo.
+
+## 6. Installazione applicativa
+
+Lo script `install-container.sh` si occupa di:
+
+- Verificare la versione Debian 13.
+- Installare le dipendenze di sistema:
+  - `ca-certificates`
+  - `git`
+  - `python3`
+  - `python3-venv`
+  - `python3-pip`
+- Clonare il branch `main` del repository GitHub.
+- Verificare la presenza dei file necessari.
+- Creare l'utente e il gruppo di servizio `davis`, se non già presenti.
+- Preparare la directory `/opt/davis-weather-collector`.
+- Copiare i file necessari all'esecuzione dell'applicazione.
+- Escludere la directory `tests/`, i campioni di test, le configurazioni locali, gli ambienti virtuali e le cache.
+- Creare l'ambiente virtuale Python.
+- Aggiornare pip nell'ambiente virtuale.
+- Installare le dipendenze dalle versioni bloccate in `requirements.lock`.
+- Installare il servizio systemd.
+- Impostare i permessi delle directory e dei file.
+- Ricaricare la configurazione systemd.
+- Verificare le dipendenze Python.
+- Verificare il file di servizio con `systemd-analyze verify`.
+
+La configurazione locale viene creata a partire da `app/config/config.yaml.example`, senza sovrascrivere un'eventuale configurazione esistente.
+
+### 6.1 Directory di installazione
+
+L'applicazione viene installata in:
+
+```text
+/opt/davis-weather-collector
+```
+
+La configurazione effettiva si trova in:
+
+```text
+/opt/davis-weather-collector/app/config/config.yaml
+```
+
+### 6.2 Utente e permessi
+
+L'installer crea, se non già presenti:
+
+- Utente di sistema: `davis`
+- Gruppo di sistema: `davis`
+
+L'utente non dispone di una shell interattiva.
+
+I file applicativi vengono gestiti con proprietà `root:davis` e permessi restrittivi.
+
+La configurazione effettiva è leggibile dal gruppo `davis`, ma non è resa accessibile agli altri utenti del sistema.
+
+Le modifiche alla configurazione devono essere eseguite con privilegi root.
+
+## 7. Configurazione
+
+Dopo l'installazione, modificare il file:
+
+```bash
+nano /opt/davis-weather-collector/app/config/config.yaml
+```
+
+La configurazione deve essere completata prima di eseguire acquisizioni reali o avviare il servizio.
+
+### 7.1 WeatherLink IP
+
+Esempio:
 
 ```yaml
 weatherlink:
@@ -71,7 +291,11 @@ weatherlink:
 
 L'indirizzo IP e la porta sono configurabili e non sono codificati nel programma.
 
-### Sensori
+La porta TCP predefinita del datalogger WeatherLink IP è `22222`.
+
+L'indirizzo deve corrispondere a quello effettivamente assegnato al datalogger nell'ambiente di destinazione.
+
+### 7.2 Risoluzione pluviometrica
 
 ```yaml
 sensors:
@@ -85,7 +309,7 @@ La risoluzione pluviometrica supportata è:
 
 La risoluzione deve corrispondere alla configurazione effettiva della stazione.
 
-### MQTT
+### 7.3 MQTT
 
 MQTT è disabilitato per impostazione predefinita.
 
@@ -96,22 +320,22 @@ mqtt:
   enabled: true
   host: "INDIRIZZO_DEL_BROKER"
   port: 1883
-  username: null
-  password: null
+  username: "UTENTE_MQTT"
+  password: "PASSWORD_MQTT"
   client_id: "davis-weather-collector"
   topic_prefix: "davis_vantage_vue"
   discovery_prefix: "homeassistant"
-  qos: 1
+  qos: 0
   retain: true
   keepalive: 30
   connect_timeout: 10
 ```
 
-Le credenziali devono essere conservate esclusivamente nella configurazione locale.
+Le credenziali sono facoltative se il broker non richiede autenticazione.
 
-### Collector
+Le credenziali MQTT devono essere conservate esclusivamente nella configurazione locale e non devono essere pubblicate su GitHub.
 
-L'intervallo di acquisizione è configurabile:
+### 7.4 Intervallo di acquisizione
 
 ```yaml
 collector:
@@ -120,86 +344,77 @@ collector:
 
 Il valore indica il tempo di attesa tra la conclusione di un ciclo di acquisizione e l'inizio del successivo.
 
-## Installazione
+L'intervallo minimo consentito è di 5 secondi.
 
-L'installazione automatizzata è suddivisa in due fasi.
+## 8. Prima verifica dopo l'installazione
 
-### 1. Creazione del container LXC su Proxmox
-
-Sul nodo Proxmox, eseguire lo script `install.sh` dalla directory del progetto:
-
-```bash
-bash install.sh
-```
-
-Lo script guida l'utente nella configurazione del container LXC e gestisce:
-
-- Selezione dello storage per il disco del container.
-- Selezione dello storage per il template Debian, se necessario.
-- Selezione del bridge di rete.
-- Scelta del CTID.
-- Scelta del nome del container.
-- Creazione di un container Debian 13 standard AMD64.
-- Configurazione di CPU, memoria, swap e disco.
-- Configurazione della rete tramite DHCP.
-- Creazione di un container non privilegiato.
-- Abilitazione dell'avvio automatico del container.
-- Avvio del container.
-- Download ed esecuzione dell'installazione applicativa.
-
-I valori predefiniti sono:
-
-| Risorsa | Valore |
-|---|---:|
-| Sistema operativo | Debian 13 |
-| Architettura | AMD64 |
-| CPU | 1 core |
-| RAM | 512 MB |
-| Swap | 512 MB |
-| Disco | 4 GB |
-| Rete | DHCP |
-| Container | Non privilegiato |
-| Avvio automatico LXC | Abilitato |
-
-I parametri possono essere personalizzati durante la procedura.
-
-Lo script individua gli storage compatibili e i bridge di rete disponibili, proponendo le opzioni utilizzabili.
-
-### 2. Installazione dell'applicazione nel container
-
-Lo script `install-container.sh`, eseguito automaticamente all'interno del container, si occupa di:
-
-- Installare le dipendenze di sistema.
-- Creare l'utente e il gruppo di servizio `davis`.
-- Clonare il repository GitHub.
-- Installare le dipendenze Python dalle versioni bloccate in `requirements.lock`.
-- Creare l'ambiente virtuale Python.
-- Installare l'applicazione in `/opt/davis-weather-collector`.
-- Creare la configurazione iniziale, se non già presente.
-- Installare il servizio systemd.
-- Verificare le dipendenze e la configurazione del servizio.
-
-La configurazione locale viene creata a partire da `app/config/config.yaml.example`, senza sovrascrivere un'eventuale configurazione esistente.
-
-### Avvio del collector
-
-Per sicurezza, l'installazione non abilita e non avvia automaticamente il servizio `davis-weather-collector`.
+L'installazione non abilita e non avvia automaticamente il servizio `davis-weather-collector`.
 
 Al termine della procedura:
 
 - Il container LXC è avviato.
 - Il container è configurato per l'avvio automatico con Proxmox.
 - L'applicazione è installata.
+- L'utente di sistema `davis` è stato creato.
 - Il servizio systemd è installato ma disabilitato.
-- Nessuna acquisizione dal WeatherLink viene eseguita.
+- Nessuna acquisizione dal WeatherLink viene eseguita automaticamente.
+- I test e i relativi campioni non sono presenti nell'installazione.
 
-Prima di avviare il collector è necessario verificare e completare la configurazione locale, in particolare i parametri di connessione al WeatherLink IP e le eventuali impostazioni MQTT.
+Prima di procedere è necessario:
 
-## Servizio
+1. Verificare la configurazione locale.
+2. Impostare l'indirizzo IP effettivo del WeatherLink IP.
+3. Verificare la risoluzione pluviometrica.
+4. Configurare MQTT, se necessario.
+5. Effettuare le verifiche preliminari.
 
-Il servizio systemd previsto è:
+### 8.1 Test offline
 
-`davis-weather-collector.service`
+La modalità fixture utilizza campioni locali e non effettua connessioni al WeatherLink IP.
+
+Questa modalità è disponibile nel repository sorgente e nell'ambiente di sviluppo. Non è inclusa nell'installazione del container.
+
+Consente di verificare la decodifica e la conversione delle misurazioni senza interrogare la stazione.
+
+### 8.2 Suite automatica
+
+La suite automatica è inclusa nel repository GitHub e viene utilizzata durante lo sviluppo e la verifica del progetto.
+
+I test e i relativi campioni non vengono copiati nel container durante l'installazione e non sono necessari per il funzionamento del collector.
+
+Per eseguire la suite completa occorre utilizzare una copia del repository nell'ambiente di sviluppo, dopo aver installato le dipendenze Python.
+
+## 9. Acquisizione reale
+
+La modalità live effettua una connessione TCP al WeatherLink IP e acquisisce un pacchetto reale.
+
+L'acquisizione deve essere eseguita consapevolmente e soltanto dopo aver verificato la configurazione.
+
+Per eseguire un'acquisizione singola:
+
+```bash
+cd /opt/davis-weather-collector
+.venv/bin/python -m app.collector.main --mode live
+```
+
+Questa operazione non equivale all'avvio del servizio periodico.
+
+Prima del primo test reale è opportuno:
+
+- Verificare la raggiungibilità del datalogger.
+- Controllare l'indirizzo IP e la porta.
+- Verificare che il normale upload Davis Cloud continui a funzionare.
+- Valutare inizialmente la disabilitazione di MQTT, se si desidera isolare il test di acquisizione.
+
+Non avviare il servizio continuativo prima di aver verificato il risultato dell'acquisizione singola.
+
+## 10. Servizio systemd
+
+Il servizio previsto è:
+
+```text
+davis-weather-collector.service
+```
 
 Il servizio supporta:
 
@@ -210,16 +425,68 @@ Il servizio supporta:
 - Pubblicazione MQTT, se abilitata.
 - Riutilizzo della connessione MQTT tra i cicli di acquisizione.
 - Gestione degli errori di acquisizione senza interrompere definitivamente il servizio.
+- Riconnessione MQTT in caso di errore.
 - Arresto controllato tramite SIGINT e SIGTERM.
-- Riavvio automatico in caso di errore, secondo la configurazione systemd.
 - Registrazione degli eventi nel journal systemd.
 
-Il servizio viene installato ma lasciato disabilitato e non avviato al termine dell'installazione automatizzata.
+Il servizio viene eseguito con l'utente di sistema dedicato `davis`.
 
-I log possono essere consultati tramite:
+### 10.1 Avvio manuale
+
+Soltanto dopo aver completato le verifiche precedenti, è possibile avviare il servizio:
+
+```bash
+systemctl start davis-weather-collector.service
+```
+
+Per abilitarne anche l'avvio automatico al riavvio del container:
+
+```bash
+systemctl enable davis-weather-collector.service
+```
+
+In alternativa, per abilitare e avviare contemporaneamente:
+
+```bash
+systemctl enable --now davis-weather-collector.service
+```
+
+### 10.2 Controllo dello stato
+
+```bash
+systemctl status davis-weather-collector.service
+```
+
+### 10.3 Arresto
+
+```bash
+systemctl stop davis-weather-collector.service
+```
+
+### 10.4 Disabilitazione dell'avvio automatico
+
+```bash
+systemctl disable davis-weather-collector.service
+```
+
+Per arrestare e disabilitare contemporaneamente:
+
+```bash
+systemctl disable --now davis-weather-collector.service
+```
+
+### 10.5 Consultazione dei log
+
+Per visualizzare i log:
 
 ```bash
 journalctl -u davis-weather-collector.service
+```
+
+Per visualizzare gli ultimi 100 messaggi:
+
+```bash
+journalctl -u davis-weather-collector.service -n 100 --no-pager
 ```
 
 Per seguire i log in tempo reale:
@@ -228,32 +495,13 @@ Per seguire i log in tempo reale:
 journalctl -u davis-weather-collector.service -f
 ```
 
-## Modalità di esecuzione
-
-Il collector dispone di due modalità operative:
-
-- `fixture`: utilizza campioni locali per verificare la decodifica e la conversione dei dati.
-- `live`: effettua una connessione TCP al WeatherLink IP e acquisisce un pacchetto reale.
-
-La modalità fixture non effettua connessioni al datalogger.
-
-Le acquisizioni live devono essere eseguite consapevolmente nell'ambiente di destinazione.
-
-Per eseguire un test con i campioni locali:
-
-```bash
-.venv/bin/python -m app.collector.main --mode fixture
-```
-
-La modalità live richiede una configurazione valida e un collegamento di rete al datalogger.
-
-## MQTT e Home Assistant
+## 11. MQTT e Home Assistant
 
 Quando MQTT è abilitato, il collector pubblica le misurazioni su un broker configurato dall'utente.
 
 Il sistema supporta Home Assistant MQTT Discovery.
 
-Le entità vengono create automaticamente da Home Assistant utilizzando le informazioni di discovery pubblicate dal collector.
+Le entità vengono create automaticamente da Home Assistant utilizzando le informazioni pubblicate dal collector.
 
 La pubblicazione comprende:
 
@@ -263,69 +511,63 @@ La pubblicazione comprende:
 - Informazioni del dispositivo.
 - Stato di disponibilità.
 
+I topic predefiniti sono:
+
+```text
+davis_vantage_vue/state
+davis_vantage_vue/availability
+homeassistant/sensor/davis_vantage_vue/<sensore>/config
+```
+
 I valori non disponibili vengono pubblicati come `null`, evitando di interpretarli come misurazioni valide.
 
 MQTT è facoltativo e il collector può funzionare anche senza un broker.
 
-## Test
+## 12. Aggiornamenti
 
-Eseguire i test dall'ambiente virtuale:
+Il progetto utilizza GitHub come fonte ufficiale del software:
 
-```bash
-.venv/bin/python -m unittest discover -s tests -v
-```
+https://github.com/tb3o3/davis-weather-collector
 
-I test utilizzano campioni e simulazioni locali e non richiedono un collegamento reale al WeatherLink IP né un broker MQTT reale.
+Il sistema di aggiornamento automatico non è ancora implementato.
 
-La suite verifica:
-
-- Gestione della configurazione.
-- Connessione TCP simulata.
-- Ricezione dei pacchetti.
-- Verifica CRC.
-- Decodifica LOOP2.
-- Conversione delle misurazioni.
-- Pubblicazione MQTT simulata.
-- Integrazione MQTT Discovery.
-- Comportamento del servizio continuativo.
-- Gestione degli errori.
-
-## Aggiornamenti
-
-Il progetto utilizza GitHub come fonte ufficiale del software.
-
-Il comando di aggiornamento previsto sarà:
+Il comando:
 
 ```bash
 davis-weather-collector update
 ```
 
-Gli aggiornamenti comprenderanno:
+non è attualmente disponibile e non deve essere utilizzato.
 
-- Codice applicativo.
-- Dipendenze Python.
-- Verifiche automatiche.
+La procedura di aggiornamento automatizzata, comprensiva di:
+
 - Backup preventivo.
+- Aggiornamento del codice.
+- Aggiornamento delle dipendenze.
+- Verifiche automatiche.
 - Ripristino della versione precedente in caso di errore.
 
-Gli aggiornamenti dei pacchetti Debian saranno gestiti separatamente.
+è pianificata per una versione futura.
 
-Il sistema di aggiornamento automatico e la relativa gestione delle versioni sono ancora da completare.
+Gli aggiornamenti dei pacchetti Debian sono gestiti separatamente dall'applicazione.
 
-## Sicurezza e dati
+## 13. Sicurezza e dati
 
 - Il repository non deve contenere configurazioni personali.
 - `app/config/config.yaml` è escluso da Git.
 - Le credenziali MQTT non devono essere pubblicate.
 - Il collector non deve modificare la configurazione del datalogger.
-- Le chiavi e le credenziali di accesso non devono essere inserite nel codice sorgente.
+- Le credenziali di accesso non devono essere inserite nel codice sorgente.
 - Il servizio viene eseguito con un utente di sistema dedicato.
 - Il container LXC viene creato in modalità non privilegiata.
 - L'installazione non avvia il collector senza una verifica preventiva della configurazione.
+- L'acquisizione locale utilizza connessioni TCP brevi e non richiede modifiche alla configurazione del WeatherLink IP.
 
-## Struttura del progetto
+La prima acquisizione reale e il successivo esercizio continuativo devono essere verificati nell'ambiente di destinazione.
 
-La struttura principale del repository è organizzata in questo modo:
+## 14. Struttura del progetto
+
+La struttura seguente rappresenta il repository sorgente completo. La directory `tests/` e i relativi campioni sono mantenuti nel repository GitHub, ma non vengono trasferiti nell'installazione su Debian 13.
 
 ```text
 davis-weather-collector/
@@ -348,26 +590,35 @@ davis-weather-collector/
 │   └── protocol-loop2.md
 ├── tests/
 │   ├── fixtures/
-│   └── test_*.py
+│   │   └── loop2_samples.json
+│   ├── test_capture.py
+│   ├── test_config.py
+│   ├── test_connection.py
+│   ├── test_crc.py
+│   ├── test_loop2.py
+│   ├── test_main.py
+│   ├── test_mqtt.py
+│   ├── test_mqtt_integration.py
+│   ├── test_sensors.py
+│   └── test_service.py
+├── .gitignore
 ├── CHANGELOG.md
-├── LICENSE
-├── README.md
-├── VERSION
 ├── install.sh
 ├── install-container.sh
+├── LICENSE
+├── README.md
 ├── requirements.txt
-└── requirements.lock
+├── requirements.lock
+└── VERSION
 ```
 
 La configurazione effettiva `app/config/config.yaml` non viene inclusa nel repository.
 
-## Stato del progetto
+## 15. Stato del progetto
 
-**Versione 0.1.0 – Sviluppo**
+**Versione 0.1.0 – Prima release pubblicata**
 
-Il progetto è in fase di sviluppo e validazione.
-
-Sono attualmente implementati:
+Sono implementati:
 
 - Acquisizione TCP del pacchetto LOOP2.
 - Verifica CRC.
@@ -379,12 +630,17 @@ Sono attualmente implementati:
 - Servizio continuativo systemd.
 - Test automatici.
 - Installazione automatizzata su Proxmox VE tramite LXC Debian 13.
+- Installazione applicativa manuale su Debian 13.
 
-La validazione completa delle misurazioni e dell'esecuzione continuativa nell'ambiente reale è ancora da effettuare.
+La suite automatica è stata verificata durante lo sviluppo.
+
+La prima release è pubblicata su GitHub. La validazione completa delle misurazioni e dell'esecuzione continuativa nell'ambiente reale è ancora da effettuare.
 
 Il sistema di aggiornamento automatico è pianificato ma non ancora implementato.
 
-## Licenza
+L'interfaccia web di gestione e le funzionalità avanzate di amministrazione non fanno parte della versione 0.1.0.
+
+## 16. Licenza
 
 Questo progetto è distribuito secondo i termini della **GNU General Public License versione 3.0 (GPL-3.0-only)**.
 

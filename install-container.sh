@@ -125,6 +125,7 @@ log "Copia dei file applicativi"
 tar \
     --exclude='./.git' \
     --exclude='./.venv' \
+    --exclude='./tests' \
     --exclude='./__pycache__' \
     --exclude='*/__pycache__' \
     --exclude='*.pyc' \
