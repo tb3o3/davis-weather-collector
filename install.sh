@@ -14,6 +14,8 @@ DEFAULT_TEMPLATE_STORAGE="local"
 DEFAULT_BRIDGE="vmbr0"
 
 TMP_DIR=""
+CONTAINER_CREATED="no"
+INSTALLATION_COMPLETE="no"
 
 log() {
     echo
@@ -27,7 +29,28 @@ fail() {
 }
 
 cleanup() {
-    [[ -z "${TMP_DIR}" ]] || rm -rf "${TMP_DIR}"
+    local exit_code=$?
+
+    trap - EXIT
+
+    if [[ "$exit_code" -ne 0 && "$CONTAINER_CREATED" == "yes" ]]; then
+        echo
+        echo "ATTENZIONE: installazione interrotta."
+        echo "Il container $CTID potrebbe essere stato creato parzialmente."
+        echo "Non è stato eliminato automaticamente."
+        echo "Verificare lo stato con: pct status $CTID"
+    fi
+
+    if [[ "$exit_code" -eq 0 && "$INSTALLATION_COMPLETE" != "yes" ]]; then
+        echo
+        echo "Installazione terminata senza completare tutte le verifiche."
+    fi
+
+    if [[ -n "$TMP_DIR" ]]; then
+        rm -rf -- "$TMP_DIR" || true
+    fi
+
+    exit "$exit_code"
 }
 
 trap cleanup EXIT
@@ -110,6 +133,47 @@ validate_positive_integer() {
     [[ "$1" =~ ^[1-9][0-9]*$ ]] || fail "$2 deve essere un intero positivo."
 }
 
+validate_static_network() {
+    local address="$1"
+    local gateway="$2"
+
+    python3 - "$address" "$gateway" <<'PY'
+import ipaddress
+import sys
+
+try:
+    interface = ipaddress.IPv4Interface(sys.argv[1])
+    gateway = ipaddress.IPv4Address(sys.argv[2])
+
+    network = interface.network
+    address = interface.ip
+
+    if interface.network.prefixlen < 1 or interface.network.prefixlen > 30:
+        raise ValueError("Il prefisso deve essere compreso tra /1 e /30.")
+
+    if address == gateway:
+        raise ValueError("IP e gateway non possono coincidere.")
+
+    if address not in network:
+        raise ValueError("Indirizzo IP non valido per la subnet.")
+
+    if address in (network.network_address, network.broadcast_address):
+        raise ValueError("L'indirizzo IP non può essere network o broadcast.")
+
+    if gateway not in network:
+        raise ValueError("Il gateway deve appartenere alla stessa subnet.")
+
+    if gateway in (network.network_address, network.broadcast_address):
+        raise ValueError("Gateway non valido.")
+
+except ValueError as error:
+    print(f"Configurazione di rete non valida: {error}", file=sys.stderr)
+    sys.exit(1)
+
+print("Configurazione di rete valida.")
+PY
+}
+
 # -------------------------------------------------------------------
 # Controlli preliminari
 # -------------------------------------------------------------------
@@ -125,6 +189,20 @@ NODE="$(hostname)"
 
 log "Nodo Proxmox rilevato: $NODE"
 pveversion
+
+echo
+echo "Modalità di installazione:"
+echo "  1) Predefinita - impostazioni consigliate"
+echo "  2) Avanzata - personalizzazione dei parametri"
+
+read -r -p "Seleziona la modalità [1]: " INSTALL_MODE
+INSTALL_MODE="${INSTALL_MODE:-1}"
+
+case "$INSTALL_MODE" in
+    1) INSTALL_MODE="default" ;;
+    2) INSTALL_MODE="advanced" ;;
+    *) fail "Modalità di installazione non valida." ;;
+esac
 
 TMP_DIR="$(mktemp -d)"
 
@@ -178,12 +256,17 @@ if ! contains_value "$DEFAULT_SELECTED_STORAGE" "${ACTIVE_STORAGES[@]}"; then
     DEFAULT_SELECTED_STORAGE="${ACTIVE_STORAGES[0]}"
 fi
 
-select_from_list \
-    "Seleziona lo storage del container:" \
-    "$DEFAULT_SELECTED_STORAGE" \
-    "${ACTIVE_STORAGES[@]}"
+if [[ "$INSTALL_MODE" == "advanced" ]]; then
+    select_from_list \
+        "Seleziona lo storage del container:" \
+        "$DEFAULT_SELECTED_STORAGE" \
+        "${ACTIVE_STORAGES[@]}"
 
-CONTAINER_STORAGE="$REPLY"
+    CONTAINER_STORAGE="$REPLY"
+else
+    CONTAINER_STORAGE="$DEFAULT_SELECTED_STORAGE"
+    log "Storage container selezionato automaticamente: $CONTAINER_STORAGE"
+fi
 
 # -------------------------------------------------------------------
 # Storage template: selezione automatica
@@ -236,17 +319,59 @@ for item in json.load(sys.stdin):
 ((${#TEMPLATE_STORAGES[@]} > 0)) ||
     fail "Nessuno storage template attivo disponibile."
 
-TEMPLATE_STORAGE=""
+TEMPLATE_STORAGE="$DEFAULT_TEMPLATE_STORAGE"
 
-for storage in "${TEMPLATE_STORAGES[@]}"; do
-    if [[ "$storage" == "$DEFAULT_TEMPLATE_STORAGE" ]]; then
-        TEMPLATE_STORAGE="$storage"
-        break
-    fi
-done
-
-if [[ -z "$TEMPLATE_STORAGE" ]]; then
+if ! contains_value "$TEMPLATE_STORAGE" "${TEMPLATE_STORAGES[@]}"; then
     TEMPLATE_STORAGE="${TEMPLATE_STORAGES[0]}"
+fi
+
+if [[ "$INSTALL_MODE" == "advanced" ]]; then
+    select_from_list \
+        "Seleziona lo storage dei template Debian:" \
+        "$TEMPLATE_STORAGE" \
+        "${TEMPLATE_STORAGES[@]}"
+
+    TEMPLATE_STORAGE="$REPLY"
+else
+    log "Storage template selezionato automaticamente: $TEMPLATE_STORAGE"
+fi
+
+# -------------------------------------------------------------------
+# Configurazione rete
+# -------------------------------------------------------------------
+
+STATIC_IP=""
+NETWORK_CONFIG="ip=dhcp,ip6=auto"
+
+if [[ "$INSTALL_MODE" == "advanced" ]]; then
+    echo
+    echo "Configurazione rete IPv4:"
+    echo "  1) DHCP (predefinito)"
+    echo "  2) Indirizzo IP statico"
+
+    read -r -p "Seleziona la modalità di rete [1]: " NETWORK_MODE
+    NETWORK_MODE="${NETWORK_MODE:-1}"
+
+    case "$NETWORK_MODE" in
+        1)
+            NETWORK_CONFIG="ip=dhcp,ip6=auto"
+            ;;
+        2)
+            ask_value "Indirizzo IPv4 e prefisso CIDR (es. 192.0.2.10/25)" ""
+            STATIC_IP="$REPLY"
+
+            ask_value "Gateway IPv4" ""
+            STATIC_GATEWAY="$REPLY"
+
+            validate_static_network "$STATIC_IP" "$STATIC_GATEWAY" ||
+                fail "Configurazione IPv4 statica non valida."
+
+            NETWORK_CONFIG="ip=${STATIC_IP},gw=${STATIC_GATEWAY},ip6=auto"
+            ;;
+        *)
+            fail "Modalità di rete non valida."
+            ;;
+    esac
 fi
 
 # Bridge di rete
@@ -269,12 +394,17 @@ if ! contains_value "$DEFAULT_SELECTED_BRIDGE" "${BRIDGES[@]}"; then
     DEFAULT_SELECTED_BRIDGE="${BRIDGES[0]}"
 fi
 
-select_from_list \
-    "Seleziona il bridge di rete:" \
-    "$DEFAULT_SELECTED_BRIDGE" \
-    "${BRIDGES[@]}"
+if [[ "$INSTALL_MODE" == "advanced" ]]; then
+    select_from_list \
+        "Seleziona il bridge di rete:" \
+        "$DEFAULT_SELECTED_BRIDGE" \
+        "${BRIDGES[@]}"
 
-NETWORK_BRIDGE="$REPLY"
+    NETWORK_BRIDGE="$REPLY"
+else
+    NETWORK_BRIDGE="$DEFAULT_SELECTED_BRIDGE"
+    log "Bridge selezionato automaticamente: $NETWORK_BRIDGE"
+fi
 
 # -------------------------------------------------------------------
 # Parametri container
@@ -284,43 +414,62 @@ log "Ricerca CTID libero"
 
 NEXT_CTID="$(pvesh get /cluster/nextid)"
 
-ask_value "CTID del container" "$NEXT_CTID"
-CTID="$REPLY"
+if [[ "$INSTALL_MODE" == "advanced" ]]; then
+    ask_value "CTID del container" "$NEXT_CTID"
+    CTID="$REPLY"
+
+    ask_value "Hostname" "$DEFAULT_HOSTNAME"
+    HOSTNAME_VALUE="$REPLY"
+
+    ask_value "Core CPU" "$DEFAULT_CORES"
+    CORES="$REPLY"
+
+    ask_value "Memoria RAM (MB)" "$DEFAULT_MEMORY"
+    MEMORY="$REPLY"
+
+    ask_value "Swap (MB)" "$DEFAULT_SWAP"
+    SWAP="$REPLY"
+
+    ask_value "Dimensione disco" "$DEFAULT_DISK"
+    DISK_SIZE="$REPLY"
+else
+    CTID="$NEXT_CTID"
+    HOSTNAME_VALUE="$DEFAULT_HOSTNAME"
+    CORES="$DEFAULT_CORES"
+    MEMORY="$DEFAULT_MEMORY"
+    SWAP="$DEFAULT_SWAP"
+    DISK_SIZE="$DEFAULT_DISK"
+
+    log "Utilizzo dei parametri predefiniti del container."
+fi
+
+# Validazione parametri
 
 [[ "$CTID" =~ ^[1-9][0-9]*$ ]] || fail "CTID non valido."
 
-if pvesh get /cluster/resources --type vm --output-format json |
-    python3 -c '
+if ! CLUSTER_RESOURCES="$(pvesh get /cluster/resources --type vm --output-format json)"; then
+    fail "Impossibile verificare gli identificativi utilizzati nel cluster Proxmox."
+fi
+
+if ! python3 -c '
 import json, sys
 
 requested = int(sys.argv[1])
 resources = json.load(sys.stdin)
 
-sys.exit(0 if any(int(item.get("vmid", -1)) == requested for item in resources) else 1)
-' "$CTID"; then
-    fail "Il CTID $CTID è già utilizzato da un container o da una macchina virtuale nel cluster."
+if any(int(item.get("vmid", -1)) == requested for item in resources):
+    sys.exit(1)
+' "$CTID" <<< "$CLUSTER_RESOURCES"; then
+    fail "Il CTID $CTID è già utilizzato oppure non è stato possibile verificare il cluster."
 fi
-
-ask_value "Hostname" "$DEFAULT_HOSTNAME"
-HOSTNAME_VALUE="$REPLY"
 
 [[ "$HOSTNAME_VALUE" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] ||
     fail "Hostname non valido. Usa 1-63 caratteri alfanumerici e trattini, senza trattini iniziali o finali."
 
-ask_value "Core CPU" "$DEFAULT_CORES"
-CORES="$REPLY"
 validate_positive_integer "$CORES" "CPU"
-
-ask_value "Memoria RAM (MB)" "$DEFAULT_MEMORY"
-MEMORY="$REPLY"
 validate_positive_integer "$MEMORY" "RAM"
 
-ask_value "Swap (MB)" "$DEFAULT_SWAP"
-SWAP="$REPLY"
 [[ "$SWAP" =~ ^[0-9]+$ ]] || fail "Swap non valido."
-
-ask_value "Dimensione disco" "$DEFAULT_DISK"
-DISK_SIZE="$REPLY"
 
 [[ "$DISK_SIZE" =~ ^[1-9][0-9]*[KMGTP]?$ ]] ||
     fail "Dimensione disco non valida. Esempio: 4G."
@@ -345,11 +494,25 @@ TEMPLATE_NAME="$(
 # Riepilogo
 # -------------------------------------------------------------------
 
+if [[ "$INSTALL_MODE" == "default" ]]; then
+    INSTALL_MODE_LABEL="Predefinita"
+else
+    INSTALL_MODE_LABEL="Avanzata"
+fi
+
+if [[ "$NETWORK_CONFIG" == "ip=dhcp,ip6=auto" ]]; then
+    NETWORK_DESCRIPTION="DHCP"
+else
+    NETWORK_DESCRIPTION="Statico: ${STATIC_IP} - Gateway: ${STATIC_GATEWAY}"
+fi
+
 cat <<SUMMARY
 
 ========================================
  CONFIGURAZIONE DAVIS WEATHER COLLECTOR
 ========================================
+
+ Modalità:           $INSTALL_MODE_LABEL
 
  Nodo Proxmox:       $NODE
  CTID:               $CTID
@@ -361,17 +524,17 @@ cat <<SUMMARY
  Storage container:  $CONTAINER_STORAGE
 
  Bridge:             $NETWORK_BRIDGE
- IPv4:               DHCP
- IPv6:               automatico
+ Configurazione IPv4: $NETWORK_DESCRIPTION
+ IPv6:               Automatico
 
- Container:          non privilegiato
+ Container:          Non privilegiato
  CPU:                $CORES core
  RAM:                $MEMORY MB
  Swap:               $SWAP MB
  Disco:              $DISK_SIZE
 
- Autostart LXC:      sì
- Autostart collector:no
+ Autostart LXC:      Sì
+ Autostart collector:No
 
 ========================================
 
@@ -411,7 +574,9 @@ TEMPLATE_VOLUME="${TEMPLATE_STORAGE}:vztmpl/${TEMPLATE_NAME}"
 
 log "Creazione container $CTID"
 
-pct create "$CTID" "$TEMPLATE_VOLUME" \
+CONTAINER_CREATED="yes"
+
+if ! pct create "$CTID" "$TEMPLATE_VOLUME" \
     --hostname "$HOSTNAME_VALUE" \
     --ostype debian \
     --arch amd64 \
@@ -419,9 +584,11 @@ pct create "$CTID" "$TEMPLATE_VOLUME" \
     --memory "$MEMORY" \
     --swap "$SWAP" \
     --rootfs "${CONTAINER_STORAGE}:${DISK_SIZE}" \
-    --net0 "name=eth0,bridge=${NETWORK_BRIDGE},ip=dhcp,ip6=auto,type=veth" \
+    --net0 "name=eth0,bridge=${NETWORK_BRIDGE},${NETWORK_CONFIG},type=veth" \
     --unprivileged 1 \
-    --onboot 1
+    --onboot 1; then
+    fail "Creazione del container non riuscita. Verificare se il CTID $CTID è stato creato parzialmente."
+fi
 
 log "Avvio container"
 
@@ -492,11 +659,15 @@ IP_ADDRESSES="$(
     pct exec "$CTID" -- hostname -I 2>/dev/null | xargs || true
 )"
 
-if [[ -n "$IP_ADDRESSES" ]]; then
-    echo "Indirizzo assegnato automaticamente: $IP_ADDRESSES"
+if [[ -n "$STATIC_IP" ]]; then
+    echo "Indirizzo IPv4 configurato: ${STATIC_IP%/*}"
+elif [[ -n "$IP_ADDRESSES" ]]; then
+    echo "Indirizzo IPv4 assegnato automaticamente: $IP_ADDRESSES"
 else
-    echo "Indirizzo DHCP non ancora rilevato."
+    echo "Indirizzo IPv4 non ancora rilevato."
 fi
+
+INSTALLATION_COMPLETE="yes"
 
 echo
 echo "Installazione completata nel container $CTID."
