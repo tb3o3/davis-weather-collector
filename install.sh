@@ -434,7 +434,10 @@ if [[ "$INSTALL_MODE" == "advanced" ]]; then
     DISK_SIZE="$REPLY"
 else
     CTID="$NEXT_CTID"
-    HOSTNAME_VALUE="$DEFAULT_HOSTNAME"
+
+    ask_value "Hostname del container" "$DEFAULT_HOSTNAME"
+    HOSTNAME_VALUE="$REPLY"
+
     CORES="$DEFAULT_CORES"
     MEMORY="$DEFAULT_MEMORY"
     SWAP="$DEFAULT_SWAP"

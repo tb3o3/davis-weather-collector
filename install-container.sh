@@ -45,14 +45,31 @@ if [[ "${DEBIAN_VERSION%%.*}" != "13" ]]; then
     fail "Sistema non supportato. È richiesto Debian 13."
 fi
 
-log "Installazione dipendenze di sistema"
+log "Aggiornamento Debian"
 
 export DEBIAN_FRONTEND=noninteractive
 
+log "Aggiornamento indici dei pacchetti"
 apt-get update
+
+log "Aggiornamento completo del sistema"
+apt-get full-upgrade -y
+
+log "Verifica stato dei pacchetti Debian"
+
+if ! dpkg --audit; then
+    fail "Impossibile verificare lo stato dei pacchetti Debian."
+fi
+
+if [[ -n "$(dpkg --audit)" ]]; then
+    fail "Sono presenti pacchetti con configurazione incompleta."
+fi
+
+log "Installazione dipendenze di sistema"
 
 apt-get install -y \
     ca-certificates \
+    curl \
     git \
     python3 \
     python3-venv \
@@ -63,6 +80,11 @@ command -v python3 >/dev/null 2>&1 ||
 
 command -v git >/dev/null 2>&1 ||
     fail "Git non disponibile."
+
+command -v curl >/dev/null 2>&1 ||
+    fail "Curl non disponibile."
+
+log "Sistema Debian aggiornato e dipendenze installate"
 
 log "Download repository pubblico"
 
