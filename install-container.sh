@@ -79,6 +79,7 @@ SOURCE_DIR="${TMP_DIR}/source"
 for required in \
     "requirements.txt" \
     "requirements.lock" \
+    "update.sh" \
     "app/config/config.yaml.example" \
     "app/collector/service.py" \
     "deploy/${SERVICE_NAME}"
@@ -130,6 +131,7 @@ tar \
     --exclude='*/__pycache__' \
     --exclude='*.pyc' \
     --exclude='./app/config/config.yaml' \
+    --exclude='./update.sh' \
     -C "${SOURCE_DIR}" \
     -cf - . |
 tar -C "${INSTALL_DIR}" -xf -
@@ -171,6 +173,15 @@ install \
     -m 0644 \
     "${SOURCE_DIR}/deploy/${SERVICE_NAME}" \
     "/etc/systemd/system/${SERVICE_NAME}"
+
+log "Installazione comando di aggiornamento"
+
+install \
+    -o root \
+    -g root \
+    -m 0755 \
+    "${SOURCE_DIR}/update.sh" \
+    "/usr/local/sbin/${APP_NAME}"
 
 log "Impostazione permessi"
 

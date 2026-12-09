@@ -525,31 +525,118 @@ MQTT è facoltativo e il collector può funzionare anche senza un broker.
 
 ## 12. Aggiornamenti
 
-Il progetto utilizza GitHub come fonte ufficiale del software:
+Il progetto utilizza GitHub Releases come fonte ufficiale per gli aggiornamenti:
 
-https://github.com/tb3o3/davis-weather-collector
+https://github.com/tb3o3/davis-weather-collector/releases
 
-Il sistema di aggiornamento automatico non è ancora implementato.
+La gestione degli aggiornamenti applicativi è affidata allo script `update.sh`, installato automaticamente da `install-container.sh` nel container Debian 13.
 
-Il comando:
+L'updater viene installato separatamente dall'applicazione nel percorso:
+
+```text
+/usr/local/sbin/davis-weather-collector
+```
+
+Tutte le operazioni di aggiornamento e ripristino devono essere eseguite come `root` all'interno del container.
+
+### 12.1 Controllo dello stato
+
+Per verificare la versione installata e lo stato del servizio:
+
+```bash
+davis-weather-collector status
+```
+
+Per verificare la disponibilità di una nuova release GitHub senza modificare il sistema:
+
+```bash
+davis-weather-collector update --check
+```
+
+Gli aggiornamenti vengono ricercati esclusivamente tra le release pubblicate su GitHub e non direttamente sul branch `main`.
+
+### 12.2 Creazione di un backup
+
+Per creare manualmente un backup:
+
+```bash
+davis-weather-collector backup --create
+```
+
+I backup vengono salvati in:
+
+```text
+/var/backups/davis-weather-collector/
+```
+
+Ogni archivio comprende:
+
+- Sorgenti applicativi.
+- Configurazione locale.
+- Dati locali.
+- Versione installata.
+- Unità systemd.
+- Metadati del backup.
+
+Per ogni archivio viene inoltre generato un file contenente il checksum SHA-256.
+
+Il sistema conserva gli ultimi cinque backup. La rotazione elimina gli archivi più vecchi soltanto dopo il completamento corretto dell'operazione.
+
+### 12.3 Aggiornamento applicativo
+
+Per avviare la procedura di aggiornamento:
 
 ```bash
 davis-weather-collector update
 ```
 
-non è attualmente disponibile e non deve essere utilizzato.
+L'aggiornamento richiede una conferma esplicita prima di procedere.
 
-La procedura di aggiornamento automatizzata, comprensiva di:
+La procedura:
 
-- Backup preventivo.
-- Aggiornamento del codice.
-- Aggiornamento delle dipendenze.
-- Verifiche automatiche.
-- Ripristino della versione precedente in caso di errore.
+1. Individua l'ultima release GitHub disponibile.
+2. Crea un backup preventivo dell'installazione.
+3. Scarica e verifica l'archivio della release.
+4. Prepara la nuova applicazione in una directory temporanea.
+5. Ricrea l'ambiente virtuale Python.
+6. Installa le dipendenze definite in `requirements.lock`.
+7. Verifica le dipendenze, la compilazione e gli import dell'applicazione.
+8. Verifica l'unità systemd.
+9. Attiva la nuova versione soltanto dopo il superamento dei controlli.
 
-è pianificata per una versione futura.
+La configurazione locale e i dati vengono preservati e non sono sovrascritti dai sorgenti della nuova release.
 
-Gli aggiornamenti dei pacchetti Debian sono gestiti separatamente dall'applicazione.
+Se il servizio era attivo prima dell'aggiornamento, viene riavviato dopo l'attivazione della nuova versione. Se era fermo, rimane fermo.
+
+Lo stato di abilitazione all'avvio automatico del servizio non viene modificato.
+
+In caso di errore durante l'attivazione, il sistema tenta automaticamente di ripristinare la versione precedente.
+
+### 12.4 Rollback manuale
+
+Per ripristinare l'ultimo backup disponibile:
+
+```bash
+davis-weather-collector rollback --latest
+```
+
+È possibile indicare anche il nome di un archivio specifico:
+
+```bash
+davis-weather-collector rollback NOME_BACKUP.tar.gz
+```
+
+Prima del ripristino viene creato un ulteriore backup di sicurezza della versione attualmente installata.
+
+Durante il rollback vengono ricreati l'ambiente virtuale e le dipendenze Python e vengono verificate l'applicazione e l'unità systemd.
+
+### 12.5 Aggiornamenti del sistema operativo
+
+Gli aggiornamenti dei pacchetti Debian sono gestiti separatamente dall'aggiornamento applicativo.
+
+Il comando `davis-weather-collector` gestisce esclusivamente il software Davis Weather Collector e non modifica il sistema operativo o la configurazione del nodo Proxmox.
+
+L'updater non avvia il collector quando il servizio era precedentemente fermo.
 
 ## 13. Sicurezza e dati
 
@@ -622,21 +709,37 @@ Sono implementati:
 
 - Acquisizione TCP del pacchetto LOOP2.
 - Verifica CRC.
-- Decodifica dei dati.
-- Conversione delle misurazioni.
-- Configurazione centralizzata.
+- Decodifica dei dati meteorologici.
+- Conversione delle misurazioni in unità metriche.
+- Configurazione YAML centralizzata.
 - Pubblicazione MQTT.
 - Home Assistant MQTT Discovery.
 - Servizio continuativo systemd.
-- Test automatici.
-- Installazione automatizzata su Proxmox VE tramite LXC Debian 13.
-- Installazione applicativa manuale su Debian 13.
+- Gestione degli errori e delle riconnessioni MQTT.
+- Test automatici nell'ambiente di sviluppo.
+- Installazione automatizzata su Proxmox VE tramite container LXC Debian 13 non privilegiato.
+- Installazione applicativa su Debian 13.
+- Script di aggiornamento applicativo basato sulle release GitHub.
+- Backup preventivo e rotazione degli archivi.
+- Ripristino manuale di una versione precedente.
+- Meccanismo di rollback automatico in caso di errore durante l'attivazione.
 
 La suite automatica è stata verificata durante lo sviluppo.
 
-La prima release è pubblicata su GitHub. La validazione completa delle misurazioni e dell'esecuzione continuativa nell'ambiente reale è ancora da effettuare.
+Lo script di aggiornamento è stato sottoposto a verifiche in ambiente temporaneo, compresi:
 
-Il sistema di aggiornamento automatico è pianificato ma non ancora implementato.
+- Creazione dei backup.
+- Verifica dei checksum.
+- Rotazione degli archivi.
+- Preparazione della nuova versione.
+- Verifica delle dipendenze.
+- Ripristino completo di una versione precedente.
+- Conservazione della configurazione e dei dati locali.
+- Verifica del comportamento del servizio quando precedentemente fermo.
+
+L'aggiornamento completo di una nuova release in un container LXC di destinazione deve ancora essere verificato.
+
+La prima acquisizione reale e il successivo esercizio continuativo nell'ambiente di destinazione sono ancora da validare.
 
 L'interfaccia web di gestione e le funzionalità avanzate di amministrazione non fanno parte della versione 0.1.0.
 
