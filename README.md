@@ -1,6 +1,6 @@
 # Davis Weather Collector
 
-**Versione:** 0.1.0
+**Versione:** 0.2.0
 **Autore:** Davide Spaccatrosi
 **Copyright © 2026 Davide Spaccatrosi**
 
@@ -183,9 +183,19 @@ La richiesta utilizza il formato:
 
 La creazione del disco utilizza il formato di dimensionamento previsto da Proxmox per lo storage selezionato.
 
+Dopo la conferma, l'installer richiede la password dell'utente root del container.
+
+La password:
+
+- Deve contenere almeno 12 caratteri.
+- Viene richiesta due volte per verificarne la corrispondenza.
+- Non viene mostrata durante l'inserimento.
+- Viene impostata all'interno del container dopo la sua creazione.
+- Non viene inserita nei parametri dei comandi né registrata nei messaggi dell'installer.
+
 ### 4.6 Creazione del container e installazione applicativa
 
-Dopo la conferma dei parametri, `install.sh`:
+Dopo la conferma dei parametri e l'impostazione della password root, `install.sh`:
 
 - Individua il template Debian 13 standard AMD64.
 - Scarica il template, se non è già presente.
@@ -202,6 +212,16 @@ Dopo la conferma dei parametri, `install.sh`:
 L'installazione applicativa viene eseguita automaticamente all'interno del container.
 
 Non è necessario eseguire manualmente una seconda installazione quando si utilizza la procedura completa su Proxmox.
+
+Durante l'installazione applicativa vengono inoltre configurati:
+
+- Accesso SSH per l'utente root tramite password.
+- Generazione automatica delle chiavi host SSH mancanti.
+- Avvio automatico del servizio SSH.
+- Accesso automatico dell'utente root alla console del container da Proxmox.
+- Banner informativo all'apertura di una shell interattiva.
+
+Il servizio `davis-weather-collector` rimane disabilitato e non viene avviato automaticamente.
 
 Se la procedura viene interrotta dopo la creazione del container, lo script segnala che il container potrebbe essere stato creato parzialmente. Non lo elimina automaticamente: occorre verificarne lo stato prima di riprendere o ripetere l'installazione.
 
@@ -234,6 +254,12 @@ Lo script verifica che il sistema sia Debian 13 e che venga eseguito con privile
 
 Installa le dipendenze di sistema, aggiorna i pacchetti Debian, clona il repository GitHub e prepara l'ambiente applicativo.
 
+La procedura applicativa configura anche il servizio SSH per consentire l'accesso root tramite password e genera automaticamente le chiavi host SSH mancanti.
+
+Nell'installazione manuale la password root deve essere già impostata o deve essere configurata separatamente dall'amministratore. L'installer applicativo non imposta una nuova password root.
+
+La configurazione dell'autologin della console Proxmox è pertinente all'installazione su container LXC gestiti da Proxmox.
+
 ## 6. Installazione applicativa
 
 Lo script `install-container.sh` si occupa di:
@@ -261,6 +287,11 @@ Lo script `install-container.sh` si occupa di:
 - Installare le dipendenze dalle versioni bloccate in `requirements.lock`.
 - Installare il servizio systemd.
 - Installare separatamente il comando di aggiornamento.
+- Configurare SSH per l'accesso root tramite password.
+- Generare automaticamente le chiavi host SSH mancanti.
+- Abilitare e avviare il servizio SSH.
+- Configurare l'autologin root nella console del container LXC.
+- Installare il banner informativo per le shell interattive.
 - Impostare i permessi delle directory e dei file.
 - Ricaricare la configurazione systemd.
 - Verificare le dipendenze Python.
@@ -282,6 +313,20 @@ La configurazione effettiva si trova in:
 /opt/davis-weather-collector/app/config/config.yaml
 ```
 
+La configurazione SSH dedicata al progetto viene installata in:
+
+```text
+/etc/ssh/sshd_config.d/00-davis-weather-collector.conf
+```
+
+Il banner informativo viene installato in:
+
+```text
+/etc/profile.d/davis-weather-collector.sh
+```
+
+La configurazione dell'accesso automatico alla console viene gestita tramite override systemd dei servizi getty del container.
+
 ### 6.2 Utente e permessi
 
 L'installer crea, se non già presenti:
@@ -296,6 +341,46 @@ I file applicativi vengono gestiti con proprietà `root:davis` e permessi restri
 La configurazione effettiva è leggibile dal gruppo `davis`, ma non è resa accessibile agli altri utenti del sistema.
 
 Le modifiche alla configurazione devono essere eseguite con privilegi root.
+
+La configurazione effettiva mantiene proprietà e permessi dedicati, in modo da consentire al servizio di leggere i parametri senza rendere pubbliche eventuali credenziali.
+
+### 6.3 Accesso SSH
+
+L'installer configura il servizio SSH per consentire l'accesso remoto con l'utente root e autenticazione tramite password.
+
+La configurazione dedicata prevede:
+
+- `PermitRootLogin yes`
+- `PasswordAuthentication yes`
+- `KbdInteractiveAuthentication no`
+- `PermitEmptyPasswords no`
+
+Le chiavi host SSH mancanti vengono generate automaticamente durante l'installazione.
+
+Il servizio SSH viene abilitato e avviato.
+
+La configurazione non impone restrizioni a specifici indirizzi IP o subnet: il controllo degli accessi di rete è demandato all'infrastruttura e alle regole firewall predisposte dall'amministratore.
+
+Per l'installazione completa tramite Proxmox, la password root viene impostata dall'installer prima della configurazione finale del container.
+
+Per l'installazione manuale, l'amministratore deve assicurarsi che la password root sia già configurata.
+
+### 6.4 Console Proxmox e banner informativo
+
+Per i container LXC installati tramite Proxmox, viene configurato l'accesso automatico dell'utente root alla console del container.
+
+L'accesso automatico riguarda la console Proxmox e non sostituisce né modifica il metodo di autenticazione SSH.
+
+All'apertura di una shell interattiva viene mostrato un banner informativo contenente:
+
+- Nome del progetto.
+- Autore e riferimento al repository GitHub.
+- Versione di Debian.
+- Hostname del container.
+- Indirizzo IPv4 dell'interfaccia di rete `eth0`, se disponibile.
+- Versione installata del Davis Weather Collector.
+
+Il banner non modifica la configurazione della shell e non sostituisce il normale prompt.
 
 ## 7. Configurazione
 
@@ -386,6 +471,11 @@ Al termine della procedura:
 - L'applicazione è installata.
 - L'utente di sistema `davis` è stato creato.
 - Il servizio systemd è installato ma disabilitato.
+- Il servizio SSH è abilitato.
+- L'accesso SSH root tramite password è configurato.
+- Le chiavi host SSH sono state generate, se mancanti.
+- L'accesso automatico root alla console Proxmox è configurato.
+- Il banner informativo è installato.
 - L'updater è installato separatamente.
 - Nessuna acquisizione dal WeatherLink viene eseguita automaticamente.
 - I test e i relativi campioni non sono presenti nell'installazione.
@@ -681,6 +771,11 @@ L'updater non avvia il collector quando il servizio era precedentemente fermo.
 - Il container LXC viene creato in modalità non privilegiata.
 - L'installazione non avvia il collector senza una verifica preventiva della configurazione.
 - L'acquisizione locale utilizza connessioni TCP brevi e non richiede modifiche alla configurazione del WeatherLink IP.
+- L'accesso SSH root tramite password è abilitato dal progetto.
+- La password root deve essere impostata durante l'installazione Proxmox oppure configurata dall'amministratore nell'installazione manuale.
+- Le chiavi host SSH vengono generate automaticamente quando mancanti.
+- Il controllo degli accessi alla rete e l'eventuale limitazione delle connessioni SSH sono demandati all'amministratore e all'infrastruttura di rete.
+- La console Proxmox del container consente l'accesso automatico come root: l'accesso alla gestione del nodo Proxmox deve quindi essere adeguatamente protetto.
 
 La prima acquisizione reale e il successivo esercizio continuativo devono essere verificati nell'ambiente di destinazione.
 
@@ -738,7 +833,9 @@ Lo script `update.sh` viene installato separatamente e non viene copiato nella d
 
 ## 15. Stato del progetto
 
-**Versione 0.1.0 – Prima release pubblicata**
+**Versione 0.2.0 – Preparazione della release**
+
+La versione 0.2.0 comprende le funzionalità applicative già presenti nella 0.1.0 e gli aggiornamenti alla procedura di installazione e gestione del container.
 
 Sono implementati:
 
@@ -761,6 +858,11 @@ Sono implementati:
 - Backup preventivo e rotazione degli archivi.
 - Ripristino manuale di una versione precedente.
 - Meccanismo di rollback automatico in caso di errore durante l'attivazione.
+- Configurazione dell'accesso SSH root tramite password.
+- Generazione automatica delle chiavi host SSH mancanti.
+- Abilitazione del servizio SSH.
+- Configurazione dell'autologin root nella console del container LXC.
+- Installazione del banner informativo all'accesso.
 
 La suite automatica è stata verificata durante lo sviluppo.
 
@@ -775,13 +877,25 @@ Lo script di aggiornamento è stato sottoposto a verifiche in ambiente temporane
 - Conservazione della configurazione e dei dati locali.
 - Verifica del comportamento del servizio quando precedentemente fermo.
 
-L'aggiornamento completo di una nuova release in un container LXC di destinazione deve ancora essere verificato.
+La procedura aggiornata di creazione del container e installazione applicativa è stata verificata su un container LXC di prova in ambiente Proxmox.
 
-La procedura aggiornata di creazione del container e installazione applicativa deve ancora essere verificata integralmente nell'ambiente Proxmox di destinazione.
+Durante la verifica sono stati controllati:
+
+- Creazione del container Debian 13 non privilegiato.
+- Installazione applicativa.
+- Presenza e permessi della configurazione.
+- Disponibilità dell'ambiente virtuale e delle dipendenze Python per l'utente `davis`.
+- Configurazione SSH per l'accesso root tramite password.
+- Generazione delle chiavi host SSH.
+- Abilitazione e funzionamento del servizio SSH.
+- Accesso automatico root alla console Proxmox.
+- Visualizzazione del banner informativo.
+
+L'aggiornamento completo dalla versione 0.1.0 alla versione 0.2.0 nel container LXC di esercizio deve ancora essere verificato.
 
 La prima acquisizione reale e il successivo esercizio continuativo nell'ambiente di destinazione sono ancora da validare.
 
-L'interfaccia web di gestione e le funzionalità avanzate di amministrazione non fanno parte della versione 0.1.0.
+L'interfaccia web di gestione e le funzionalità avanzate di amministrazione non fanno parte della versione 0.2.0.
 
 ## 16. Licenza
 
