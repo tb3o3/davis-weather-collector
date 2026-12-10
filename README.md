@@ -118,6 +118,8 @@ L'installer dispone di due modalità.
 
 Utilizza i valori consigliati dal progetto e individua automaticamente le risorse disponibili sul nodo Proxmox.
 
+La selezione dello storage per il disco del container viene comunque proposta, mostrando gli storage rilevati e utilizzabili. Il primo storage disponibile viene proposto come scelta predefinita.
+
 **Modalità avanzata**
 
 Permette di personalizzare i parametri del container, compresa la configurazione di rete con indirizzo IPv4 statico.
@@ -133,7 +135,7 @@ Permette di personalizzare i parametri del container, compresa la configurazione
 | RAM | 512 MB |
 | Swap | 512 MB |
 | Disco | 4 GB |
-| Storage container preferito | `vgvm` |
+| Storage container | Selezionabile tra quelli disponibili |
 | Storage template preferito | `local` |
 | Bridge preferito | `vmbr0` |
 | Rete | DHCP |
@@ -141,11 +143,15 @@ Permette di personalizzare i parametri del container, compresa la configurazione
 | Avvio automatico LXC | Abilitato |
 | Avvio automatico collector | Disabilitato |
 
-Gli storage e il bridge indicati sono preferenze predefinite. Se non risultano disponibili o compatibili, lo script seleziona un'alternativa tra quelle rilevate.
+Gli storage vengono individuati dinamicamente tra quelli disponibili sul nodo Proxmox. Non è richiesto che lo storage del container abbia un nome specifico.
 
-I parametri possono essere personalizzati attraverso la modalità avanzata.
+La dimensione del disco viene richiesta durante l'installazione, con valore predefinito di 4 GB. È possibile indicare una diversa dimensione esprimendola in GB interi.
 
-In modalità avanzata è possibile selezionare:
+Lo storage del template Debian viene individuato in base alla configurazione dell'installer; nella modalità avanzata è possibile selezionarlo tra quelli disponibili.
+
+Il bridge di rete viene individuato tra quelli presenti sul nodo Proxmox.
+
+In modalità avanzata è possibile selezionare o personalizzare:
 
 - Storage per il disco del container.
 - Storage per il template Debian.
@@ -160,7 +166,24 @@ In modalità avanzata è possibile selezionare:
 
 L'indirizzo IPv4 e il gateway vengono verificati prima della creazione del container.
 
-### 4.5 Creazione del container e installazione applicativa
+### 4.5 Conferma e creazione del container
+
+Prima di creare il container, l'installer mostra i parametri selezionati e richiede una conferma.
+
+La richiesta utilizza il formato:
+
+```text
+[s/N]
+```
+
+- `s`: conferma la creazione.
+- `n`: annulla la procedura.
+- Invio senza risposta: equivale a No.
+- Una risposta non valida provoca una nuova richiesta di conferma.
+
+La creazione del disco utilizza il formato di dimensionamento previsto da Proxmox per lo storage selezionato.
+
+### 4.6 Creazione del container e installazione applicativa
 
 Dopo la conferma dei parametri, `install.sh`:
 
@@ -209,15 +232,20 @@ bash /root/install-container.sh
 
 Lo script verifica che il sistema sia Debian 13 e che venga eseguito con privilegi root.
 
-Installa le dipendenze di sistema, clona il repository GitHub e prepara l'ambiente applicativo.
+Installa le dipendenze di sistema, aggiorna i pacchetti Debian, clona il repository GitHub e prepara l'ambiente applicativo.
 
 ## 6. Installazione applicativa
 
 Lo script `install-container.sh` si occupa di:
 
 - Verificare la versione Debian 13.
+- Aggiornare gli indici dei pacchetti Debian.
+- Aggiornare i pacchetti installati tramite `apt-get full-upgrade`.
+- Verificare lo stato del database dei pacchetti con `dpkg --audit`.
+- Interrompere l'installazione se vengono rilevati pacchetti con configurazione incompleta.
 - Installare le dipendenze di sistema:
   - `ca-certificates`
+  - `curl`
   - `git`
   - `python3`
   - `python3-venv`
@@ -227,11 +255,12 @@ Lo script `install-container.sh` si occupa di:
 - Creare l'utente e il gruppo di servizio `davis`, se non già presenti.
 - Preparare la directory `/opt/davis-weather-collector`.
 - Copiare i file necessari all'esecuzione dell'applicazione.
-- Escludere la directory `tests/`, i campioni di test, le configurazioni locali, gli ambienti virtuali e le cache.
+- Escludere la directory `tests/`, i campioni di test, le configurazioni locali, gli ambienti virtuali, le cache e lo script updater.
 - Creare l'ambiente virtuale Python.
 - Aggiornare pip nell'ambiente virtuale.
 - Installare le dipendenze dalle versioni bloccate in `requirements.lock`.
 - Installare il servizio systemd.
+- Installare separatamente il comando di aggiornamento.
 - Impostare i permessi delle directory e dei file.
 - Ricaricare la configurazione systemd.
 - Verificare le dipendenze Python.
@@ -357,6 +386,7 @@ Al termine della procedura:
 - L'applicazione è installata.
 - L'utente di sistema `davis` è stato creato.
 - Il servizio systemd è installato ma disabilitato.
+- L'updater è installato separatamente.
 - Nessuna acquisizione dal WeatherLink viene eseguita automaticamente.
 - I test e i relativi campioni non sono presenti nell'installazione.
 
@@ -634,7 +664,9 @@ Durante il rollback vengono ricreati l'ambiente virtuale e le dipendenze Python 
 
 Gli aggiornamenti dei pacchetti Debian sono gestiti separatamente dall'aggiornamento applicativo.
 
-Il comando `davis-weather-collector` gestisce esclusivamente il software Davis Weather Collector e non modifica il sistema operativo o la configurazione del nodo Proxmox.
+Durante l'installazione iniziale, `install-container.sh` aggiorna i pacchetti Debian tramite `apt-get full-upgrade` e verifica lo stato del database dei pacchetti con `dpkg --audit`.
+
+Il comando `davis-weather-collector` gestisce esclusivamente il software Davis Weather Collector e non aggiorna il sistema operativo né modifica la configurazione del nodo Proxmox.
 
 L'updater non avvia il collector quando il servizio era precedentemente fermo.
 
@@ -692,6 +724,7 @@ davis-weather-collector/
 ├── CHANGELOG.md
 ├── install.sh
 ├── install-container.sh
+├── update.sh
 ├── LICENSE
 ├── README.md
 ├── requirements.txt
@@ -700,6 +733,8 @@ davis-weather-collector/
 ```
 
 La configurazione effettiva `app/config/config.yaml` non viene inclusa nel repository.
+
+Lo script `update.sh` viene installato separatamente e non viene copiato nella directory applicativa.
 
 ## 15. Stato del progetto
 
@@ -719,6 +754,9 @@ Sono implementati:
 - Test automatici nell'ambiente di sviluppo.
 - Installazione automatizzata su Proxmox VE tramite container LXC Debian 13 non privilegiato.
 - Installazione applicativa su Debian 13.
+- Selezione dinamica dello storage per il disco del container.
+- Scelta della dimensione del disco durante l'installazione.
+- Aggiornamento dei pacchetti Debian e verifica del database dei pacchetti durante l'installazione applicativa.
 - Script di aggiornamento applicativo basato sulle release GitHub.
 - Backup preventivo e rotazione degli archivi.
 - Ripristino manuale di una versione precedente.
@@ -738,6 +776,8 @@ Lo script di aggiornamento è stato sottoposto a verifiche in ambiente temporane
 - Verifica del comportamento del servizio quando precedentemente fermo.
 
 L'aggiornamento completo di una nuova release in un container LXC di destinazione deve ancora essere verificato.
+
+La procedura aggiornata di creazione del container e installazione applicativa deve ancora essere verificata integralmente nell'ambiente Proxmox di destinazione.
 
 La prima acquisizione reale e il successivo esercizio continuativo nell'ambiente di destinazione sono ancora da validare.
 

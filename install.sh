@@ -8,8 +8,7 @@ DEFAULT_HOSTNAME="davis-weather"
 DEFAULT_CORES=1
 DEFAULT_MEMORY=512
 DEFAULT_SWAP=512
-DEFAULT_DISK="4G"
-DEFAULT_STORAGE="vgvm"
+DEFAULT_DISK="4"
 DEFAULT_TEMPLATE_STORAGE="local"
 DEFAULT_BRIDGE="vmbr0"
 
@@ -68,17 +67,27 @@ ask_value() {
 ask_yes_no() {
     local answer
 
-    if ! read -r -p "$1 [$2]: " answer; then
-        fail "Input interrotto. Installazione annullata."
-    fi
+    while true; do
+        if ! read -r -p "$1 [s/N]: " answer; then
+            fail "Impossibile leggere la risposta."
+        fi
 
-    answer="${answer:-$2}"
+        answer="${answer:-n}"
 
-    case "${answer,,}" in
-        s|si|sì|y|yes) REPLY="yes" ;;
-        n|no) REPLY="no" ;;
-        *) fail "Risposta non valida." ;;
-    esac
+        case "${answer,,}" in
+            s|si|sì|y|yes)
+                REPLY="yes"
+                return 0
+                ;;
+            n|no)
+                REPLY="no"
+                return 0
+                ;;
+            *)
+                echo "Risposta non valida. Inserire s oppure n." >&2
+                ;;
+        esac
+    done
 }
 
 contains_value() {
@@ -250,23 +259,16 @@ done
 ((${#ACTIVE_STORAGES[@]} > 0)) ||
     fail "Nessuno storage rootdir attivo."
 
-DEFAULT_SELECTED_STORAGE="$DEFAULT_STORAGE"
+DEFAULT_SELECTED_STORAGE="${ACTIVE_STORAGES[0]}"
 
-if ! contains_value "$DEFAULT_SELECTED_STORAGE" "${ACTIVE_STORAGES[@]}"; then
-    DEFAULT_SELECTED_STORAGE="${ACTIVE_STORAGES[0]}"
-fi
+select_from_list \
+    "Seleziona lo storage del container:" \
+    "$DEFAULT_SELECTED_STORAGE" \
+    "${ACTIVE_STORAGES[@]}"
 
-if [[ "$INSTALL_MODE" == "advanced" ]]; then
-    select_from_list \
-        "Seleziona lo storage del container:" \
-        "$DEFAULT_SELECTED_STORAGE" \
-        "${ACTIVE_STORAGES[@]}"
+CONTAINER_STORAGE="$REPLY"
 
-    CONTAINER_STORAGE="$REPLY"
-else
-    CONTAINER_STORAGE="$DEFAULT_SELECTED_STORAGE"
-    log "Storage container selezionato automaticamente: $CONTAINER_STORAGE"
-fi
+log "Storage container selezionato: $CONTAINER_STORAGE"
 
 # -------------------------------------------------------------------
 # Storage template: selezione automatica
@@ -438,6 +440,9 @@ else
     ask_value "Hostname del container" "$DEFAULT_HOSTNAME"
     HOSTNAME_VALUE="$REPLY"
 
+    ask_value "Dimensione disco (GB)" "$DEFAULT_DISK"
+    DISK_SIZE="$REPLY"
+
     CORES="$DEFAULT_CORES"
     MEMORY="$DEFAULT_MEMORY"
     SWAP="$DEFAULT_SWAP"
@@ -474,8 +479,9 @@ validate_positive_integer "$MEMORY" "RAM"
 
 [[ "$SWAP" =~ ^[0-9]+$ ]] || fail "Swap non valido."
 
-[[ "$DISK_SIZE" =~ ^[1-9][0-9]*[KMGTP]?$ ]] ||
-    fail "Dimensione disco non valida. Esempio: 4G."
+if [[ ! "$DISK_SIZE" =~ ^[1-9][0-9]*$ ]]; then
+    fail "Dimensione disco non valida. Inserire un numero intero di GB, ad esempio 4."
+fi
 
 # -------------------------------------------------------------------
 # Template Debian 13 AMD64
@@ -543,7 +549,7 @@ cat <<SUMMARY
 
 SUMMARY
 
-ask_yes_no "Confermi la creazione del container?" "n"
+ask_yes_no "Confermi la creazione del container?"
 [[ "$REPLY" == "yes" ]] ||
     fail "Operazione annullata. Nessun container creato."
 
