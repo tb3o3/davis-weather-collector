@@ -582,7 +582,7 @@ cat <<SUMMARY
 
  Autostart LXC:      Sì
  Autostart collector:No
- SSH root:           Abilitato solo dalla LAN
+ SSH root:           Abilitato con password
  Console Proxmox:    Accesso automatico root
 
 ========================================
@@ -738,7 +738,7 @@ echo "Installazione completata nel container $CTID."
 echo "Autostart container: abilitato."
 echo "Servizio Davis: NON avviato."
 echo "Servizio Davis: NON abilitato."
-echo "SSH: abilitato per root dalla subnet LAN rilevata."
+echo "SSH: abilitato per root con password."
 echo "Console Proxmox: autologin root configurato."
 echo "Password root: impostata (non visualizzata)."
 echo "Nessuna acquisizione WeatherLink eseguita."
