@@ -13,6 +13,7 @@ DEFAULT_TEMPLATE_STORAGE="local"
 DEFAULT_BRIDGE="vmbr0"
 
 TMP_DIR=""
+ROOT_PASSWORD=""
 CONTAINER_CREATED="no"
 INSTALLATION_COMPLETE="no"
 
@@ -49,6 +50,7 @@ cleanup() {
         rm -rf -- "$TMP_DIR" || true
     fi
 
+    unset ROOT_PASSWORD
     exit "$exit_code"
 }
 
@@ -62,6 +64,43 @@ ask_value() {
     fi
 
     REPLY="${answer:-$2}"
+}
+
+ask_root_password() {
+    local password confirmation
+
+    while true; do
+        password=""
+        confirmation=""
+
+        if ! read -r -s -p "Password root (almeno 12 caratteri): " password; then
+            printf '\n' >&2
+            fail "Impossibile leggere la password root."
+        fi
+        printf '\n'
+
+        if [[ "${#password}" -lt 12 ]]; then
+            echo "La password deve contenere almeno 12 caratteri." >&2
+            unset password
+            continue
+        fi
+
+        if ! read -r -s -p "Ripeti la password root: " confirmation; then
+            printf '\n' >&2
+            fail "Impossibile verificare la password root."
+        fi
+        printf '\n'
+
+        if [[ "$password" != "$confirmation" ]]; then
+            echo "Le password non coincidono. Riprovare." >&2
+            unset password confirmation
+            continue
+        fi
+
+        REPLY="$password"
+        unset password confirmation
+        return 0
+    done
 }
 
 ask_yes_no() {
@@ -446,7 +485,6 @@ else
     CORES="$DEFAULT_CORES"
     MEMORY="$DEFAULT_MEMORY"
     SWAP="$DEFAULT_SWAP"
-    DISK_SIZE="$DEFAULT_DISK"
 
     log "Utilizzo dei parametri predefiniti del container."
 fi
@@ -544,6 +582,8 @@ cat <<SUMMARY
 
  Autostart LXC:      Sì
  Autostart collector:No
+ SSH root:           Abilitato solo dalla LAN
+ Console Proxmox:    Accesso automatico root
 
 ========================================
 
@@ -552,6 +592,11 @@ SUMMARY
 ask_yes_no "Confermi la creazione del container?"
 [[ "$REPLY" == "yes" ]] ||
     fail "Operazione annullata. Nessun container creato."
+
+log "Impostazione credenziali di accesso"
+ask_root_password
+ROOT_PASSWORD="$REPLY"
+REPLY=""
 
 # -------------------------------------------------------------------
 # Download template
@@ -602,6 +647,15 @@ fi
 log "Avvio container"
 
 pct start "$CTID"
+
+log "Impostazione password root nel container"
+
+if ! printf 'root:%s\n' "$ROOT_PASSWORD" | pct exec "$CTID" -- chpasswd; then
+    unset ROOT_PASSWORD
+    fail "Impostazione della password root non riuscita."
+fi
+
+unset ROOT_PASSWORD
 
 # -------------------------------------------------------------------
 # Attesa rete
@@ -665,7 +719,8 @@ pct config "$CTID" |
 echo
 
 IP_ADDRESSES="$(
-    pct exec "$CTID" -- hostname -I 2>/dev/null | xargs || true
+    pct exec "$CTID" -- ip -o -4 addr show dev eth0 scope global 2>/dev/null |
+        awk '{sub(/\/.*/, "", $4); print $4}' | xargs || true
 )"
 
 if [[ -n "$STATIC_IP" ]]; then
@@ -683,4 +738,7 @@ echo "Installazione completata nel container $CTID."
 echo "Autostart container: abilitato."
 echo "Servizio Davis: NON avviato."
 echo "Servizio Davis: NON abilitato."
+echo "SSH: abilitato per root dalla subnet LAN rilevata."
+echo "Console Proxmox: autologin root configurato."
+echo "Password root: impostata (non visualizzata)."
 echo "Nessuna acquisizione WeatherLink eseguita."
