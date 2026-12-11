@@ -6,6 +6,20 @@ saranno documentate in questo file.
 Il formato segue le convenzioni di Keep a Changelog.
 Le versioni utilizzano Semantic Versioning.
 
+## [0.2.1] - 2026-12-11
+
+### Fixed
+- Corretta la gestione ricorsiva dei permessi durante l'installazione dell'applicazione, per garantire l'accesso ai file e alle dipendenze Python all'utente del servizio.
+- Aggiunta la verifica delle dipendenze e degli import Python con l'effettivo utente del servizio durante l'installazione.
+- Corretta la preparazione dell'ambiente Python durante gli aggiornamenti e i rollback, con normalizzazione ricorsiva della proprietà e dei permessi.
+- Migliorata la verifica dell'applicazione temporanea prima della sua attivazione, eseguendo gli import come utente del servizio.
+- Corretta la selezione automatica dell'ultimo archivio di backup durante il rollback.
+- Migliorata la verifica dell'avvio del servizio durante il ripristino automatico, introducendo un tempo di attesa per verificarne l'effettiva attivazione.
+
+### Changed
+- L'installer Proxmox rileva il fuso orario configurato sul nodo e lo applica al container LXC.
+- L'installer Debian rileva e mantiene il fuso orario già configurato nel sistema, senza imporre un fuso orario specifico.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added

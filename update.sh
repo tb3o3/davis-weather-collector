@@ -503,12 +503,22 @@ build_staged_application() {
     local config_source="${2:-}"
     local app_parent
     local config_target
+    local staged_python
 
     [[ -d "${source_dir}" ]] || fail "Directory sorgente non trovata: ${source_dir}"
     [[ -f "${source_dir}/VERSION" ]] || fail "VERSION mancante nei sorgenti."
     [[ -f "${source_dir}/requirements.lock" ]] || fail "requirements.lock mancante."
     [[ -f "${source_dir}/app/config/config.yaml.example" ]] ||
         fail "Configurazione di esempio mancante."
+
+    id "${SERVICE_USER}" >/dev/null 2>&1 ||
+        fail "Utente di servizio non trovato: ${SERVICE_USER}"
+
+    getent group "${SERVICE_GROUP}" >/dev/null 2>&1 ||
+        fail "Gruppo di servizio non trovato: ${SERVICE_GROUP}"
+
+    command -v runuser >/dev/null 2>&1 ||
+        fail "Comando runuser non disponibile."
 
     app_parent="$(dirname -- "${APP_DIR}")"
     [[ -d "${app_parent}" ]] || fail "Directory superiore dell'applicazione inesistente."
@@ -517,10 +527,10 @@ build_staged_application() {
     register_temp "${STAGED_APP_DIR}"
 
     log "Copia dei sorgenti nella directory temporanea..."
+
     cp -a "${source_dir}/." "${STAGED_APP_DIR}/" ||
         fail "Copia dei sorgenti non riuscita."
 
-    # L'updater è installato separatamente in /usr/local/sbin.
     rm -f -- "${STAGED_APP_DIR}/update.sh"
 
     rm -rf -- \
@@ -533,11 +543,14 @@ build_staged_application() {
     find "${STAGED_APP_DIR}" -type f \( -name "*.pyc" -o -name "*.pyo" \) -delete
 
     config_target="${STAGED_APP_DIR}/app/config/config.yaml"
+
     if [[ -n "${config_source}" ]]; then
         [[ -f "${config_source}" && ! -L "${config_source}" ]] ||
             fail "Configurazione da ripristinare non valida."
+
         rm -f -- "${config_target}"
-        install -m 0600 "${config_source}" "${config_target}" ||
+
+        install -m 0640 "${config_source}" "${config_target}" ||
             fail "Copia della configurazione non riuscita."
     else
         [[ -f "${config_target}" ]] ||
@@ -545,25 +558,58 @@ build_staged_application() {
     fi
 
     log "Creazione del virtual environment..."
+
     python3 -m venv "${STAGED_APP_DIR}/.venv" ||
         fail "Creazione del virtual environment non riuscita."
 
+    staged_python="${STAGED_APP_DIR}/.venv/bin/python"
+
     log "Installazione delle dipendenze bloccate..."
-    "${STAGED_APP_DIR}/.venv/bin/python" -m pip install \
-        --disable-pip-version-check --no-input --no-cache-dir \
+
+    "${staged_python}" -m pip install \
+        --disable-pip-version-check \
+        --no-input \
+        --no-cache-dir \
         -r "${STAGED_APP_DIR}/requirements.lock" ||
         fail "Installazione delle dipendenze non riuscita."
 
-    "${STAGED_APP_DIR}/.venv/bin/python" -m pip check ||
+    "${staged_python}" -m pip check ||
         fail "Verifica delle dipendenze non riuscita."
 
-    log "Compilazione e verifica degli import..."
-    "${STAGED_APP_DIR}/.venv/bin/python" -m compileall -q "${STAGED_APP_DIR}/app" ||
+    log "Compilazione dei moduli Python..."
+
+    "${staged_python}" -m compileall -q "${STAGED_APP_DIR}/app" ||
         fail "Compilazione dei moduli Python non riuscita."
 
-    (
-        cd "${STAGED_APP_DIR}"
-        .venv/bin/python -c '
+    log "Impostazione proprietà e permessi applicativi..."
+
+    chown -R "root:${SERVICE_GROUP}" "${STAGED_APP_DIR}" ||
+        fail "Assegnazione della proprietà dei file non riuscita."
+
+    find "${STAGED_APP_DIR}" \
+        -type d \
+        -exec chmod 0750 {} + ||
+        fail "Impostazione dei permessi delle directory non riuscita."
+
+    find "${STAGED_APP_DIR}" \
+        -type f ! -perm /111 \
+        -exec chmod 0640 {} + ||
+        fail "Impostazione dei permessi dei file non eseguibili non riuscita."
+
+    find "${STAGED_APP_DIR}" \
+        -type f -perm /111 \
+        -exec chmod 0750 {} + ||
+        fail "Impostazione dei permessi dei file eseguibili non riuscita."
+
+    log "Verifica dipendenze e import come utente ${SERVICE_USER}..."
+
+    runuser -u "${SERVICE_USER}" -- \
+        env \
+            PYTHONDONTWRITEBYTECODE=1 \
+            PYTHONPATH="${STAGED_APP_DIR}" \
+            "${staged_python}" -c '
+import yaml
+import paho.mqtt.client
 import app.collector.connection
 import app.collector.crc
 import app.collector.loop2
@@ -572,16 +618,11 @@ import app.collector.sensors
 import app.collector.service
 import app.config.loader
 import app.mqtt.publisher
-print("Import dei moduli completato.")
-'
-    ) || fail "Verifica degli import non riuscita."
 
-    chown -R --reference="${APP_DIR}" "${STAGED_APP_DIR}" ||
-        fail "Assegnazione della proprietà dei file non riuscita."
-    chmod --reference="${APP_DIR}" "${STAGED_APP_DIR}" ||
-        fail "Impostazione dei permessi della directory non riuscita."
+print("Dipendenze e import verificati come utente davis.")
+' || fail "Verifica dell'applicazione come utente ${SERVICE_USER} non riuscita."
 
-    log "Applicazione temporanea preparata: ${STAGED_APP_DIR}"
+log "Applicazione temporanea preparata: ${STAGED_APP_DIR}"
 }
 
 prepare_staged_unit() {
@@ -668,10 +709,20 @@ restore_transaction() {
     systemctl daemon-reload || restore_failed=1
 
     if (( was_active == 1 )); then
-        systemctl start "${SERVICE_NAME}" || restore_failed=1
-        if ! systemctl is-active --quiet "${SERVICE_NAME}"; then
-            warn "Il servizio precedente non risulta attivo dopo il ripristino."
+        if ! systemctl start "${SERVICE_NAME}"; then
             restore_failed=1
+        else
+            local attempt
+
+            for attempt in {1..30}; do
+                systemctl is-active --quiet "${SERVICE_NAME}" && break
+                sleep 1
+            done
+
+            if ! systemctl is-active --quiet "${SERVICE_NAME}"; then
+                warn "Il servizio precedente non risulta attivo dopo il ripristino."
+                restore_failed=1
+            fi
         fi
     fi
 
@@ -851,24 +902,27 @@ select_backup_archive() {
 
     if [[ "${requested}" == "--latest" ]]; then
         local newest
+
         newest="$(
             find "${backup_real}" -maxdepth 1 -type f \
                 -name "${APP_NAME}-*.tar.gz" -printf '%f\n' |
-            awk '
-                {
-                    name=$0
-                    sub(/^.*-([0-9]{8}-[0-9]{6})\.tar\.gz$/, "\\1", name)
-                    if (name ~ /^[0-9]{8}-[0-9]{6}$/) print name "|" $0
-                }
-            ' | sort -r | head -n 1
+            grep -E "^${APP_NAME}-[0-9]{8}-[0-9]{6}\.tar\.gz$" |
+            sort -r || true
         )"
-        [[ -n "${newest}" ]] || fail "Nessun backup disponibile."
-        filename="${newest#*|}"
+
+        newest="${newest%%$'\n'*}"
+
+        [[ -n "${newest}" ]] ||
+            fail "Nessun backup disponibile."
+
+        filename="${newest}"
         candidate="${backup_real}/${filename}"
     else
         filename="${requested##*/}"
+
         [[ "${filename}" == "${requested}" || "${requested}" == "${BACKUP_DIR}/"* ]] ||
             fail "Indicare il nome del backup o un percorso nella directory dei backup."
+
         candidate="${backup_real}/${filename}"
     fi
 
@@ -876,6 +930,7 @@ select_backup_archive() {
         fail "Archivio di backup non trovato o non valido: ${candidate}"
 
     candidate_real="$(realpath -e "${candidate}")"
+
     [[ "$(dirname -- "${candidate_real}")" == "${backup_real}" ]] ||
         fail "Il backup selezionato non si trova nella directory autorizzata."
 

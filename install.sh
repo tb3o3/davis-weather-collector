@@ -648,6 +648,23 @@ log "Avvio container"
 
 pct start "$CTID"
 
+log "Rilevamento fuso orario del nodo Proxmox"
+
+HOST_TIMEZONE="$(timedatectl show --property=Timezone --value 2>/dev/null)" ||
+    fail "Impossibile rilevare il fuso orario del nodo Proxmox."
+
+[[ -n "$HOST_TIMEZONE" && -f "/usr/share/zoneinfo/${HOST_TIMEZONE}" ]] ||
+    fail "Fuso orario del nodo Proxmox non valido: ${HOST_TIMEZONE:-non rilevato}."
+
+log "Configurazione fuso orario del container: ${HOST_TIMEZONE}"
+
+pct exec "$CTID" -- ln -snf \
+    "/usr/share/zoneinfo/${HOST_TIMEZONE}" \
+    /etc/localtime
+
+printf '%s\n' "$HOST_TIMEZONE" |
+    pct exec "$CTID" -- tee /etc/timezone >/dev/null
+
 log "Impostazione password root nel container"
 
 if ! printf 'root:%s\n' "$ROOT_PASSWORD" | pct exec "$CTID" -- chpasswd; then

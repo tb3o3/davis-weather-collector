@@ -206,14 +206,40 @@ install \
 
 log "Impostazione permessi"
 
+# Proprietario uniforme: root, gruppo del servizio.
 chown -R root:"${SERVICE_GROUP}" "${INSTALL_DIR}"
 
+# Directory attraversabili dall'utente del servizio.
 find "${INSTALL_DIR}" \
     -type d \
     -exec chmod 0750 {} +
 
+# File ordinari: lettura per root e gruppo.
+find "${INSTALL_DIR}" \
+    -type f \
+    ! -perm /111 \
+    -exec chmod 0640 {} +
+
+# File eseguibili: esecuzione anche per il gruppo.
+find "${INSTALL_DIR}" \
+    -type f \
+    -perm /111 \
+    -exec chmod 0750 {} +
+
+# Verifica esplicita dei permessi della configurazione.
 chmod 0640 "${CONFIG_FILE}"
 chown root:"${SERVICE_GROUP}" "${CONFIG_FILE}"
+
+log "Verifica ambiente Python come utente del servizio"
+
+command -v runuser >/dev/null 2>&1 ||
+    fail "Comando runuser non disponibile."
+
+runuser -u "${SERVICE_USER}" -- env \
+    PYTHONPATH="${INSTALL_DIR}" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    "${INSTALL_DIR}/.venv/bin/python" -c \
+    "import yaml, paho.mqtt.client; import app.collector.service; print('Ambiente Python e applicazione OK')"
 
 chmod 0644 "${EXAMPLE_CONFIG}"
 
@@ -360,6 +386,22 @@ chmod 0644 /etc/profile.d/davis-weather-collector.sh
 log "Ricaricamento configurazione systemd"
 
 systemctl daemon-reload
+
+log "Verifica fuso orario del sistema"
+
+TIMEZONE="$(timedatectl show --property=Timezone --value 2>/dev/null || true)"
+
+if [[ -z "$TIMEZONE" ]]; then
+    TIMEZONE="$(cat /etc/timezone 2>/dev/null || true)"
+fi
+
+[[ -n "$TIMEZONE" && -f "/usr/share/zoneinfo/${TIMEZONE}" ]] ||
+    fail "Impossibile rilevare un fuso orario Debian valido."
+
+ln -snf "/usr/share/zoneinfo/${TIMEZONE}" /etc/localtime
+printf '%s\n' "$TIMEZONE" > /etc/timezone
+
+log "Fuso orario configurato: ${TIMEZONE}"
 
 log "Verifica ambiente Python"
 
