@@ -163,7 +163,7 @@ def convert_loop2_sensors(
             data.get("wind_speed_2min_raw"), tenths=True
         ),
         "wind_gust_10min_kmh": _wind_mph_to_kmh(
-            data.get("wind_gust_10min_raw"), tenths=True
+            data.get("wind_gust_10min_raw"), tenths=False
         ),
        "wind_gust_direction_10min_deg": _wind_direction_deg(
             data.get("wind_gust_direction_raw_deg")

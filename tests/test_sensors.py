@@ -104,9 +104,9 @@ class TestDavisSensors(unittest.TestCase):
     def test_wind_gust_conversion(self):
         data = convert_loop2_sensors(self.raw_data)
 
-        self.assertEqual(data["wind_gust_10min_kmh"], 4.83)
+        self.assertEqual(data["wind_gust_10min_kmh"], 48.28)
         self.assertEqual(data["wind_gust_direction_10min_deg"], 270)
-
+        
     def test_derived_temperature_conversions(self):
         data = convert_loop2_sensors(self.raw_data)
 

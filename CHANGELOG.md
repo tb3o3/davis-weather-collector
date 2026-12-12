@@ -6,6 +6,11 @@ saranno documentate in questo file.
 Il formato segue le convenzioni di Keep a Changelog.
 Le versioni utilizzano Semantic Versioning.
 
+## [0.2.2] - 2026-12-12
+
+### Fixed
+- Corretta la conversione della raffica massima del vento a 10 minuti da mph a km/h, eliminando la divisione impropria per 10.
+
 ## [0.2.1] - 2026-12-11
 
 ### Fixed
