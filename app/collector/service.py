@@ -1,12 +1,14 @@
-
 """Servizio continuativo Davis Weather Collector.
 
 Ogni ciclo:
 1. acquisisce un singolo pacchetto LOOP2;
 2. verifica e decodifica il pacchetto;
 3. converte le misure;
-4. pubblica su MQTT, se abilitato;
+4. pubblica su MQTT, se abilitato e connesso;
 5. attende l'intervallo configurato.
+
+La connessione MQTT rimane attiva indipendentemente
+dall'acquisizione Davis. La riconnessione è gestita da Paho.
 
 Non salva automaticamente acquisizioni diagnostiche.
 """
@@ -51,6 +53,7 @@ def run_service(
     collector_config = config.get("collector", {})
 
     interval = collector_config.get("interval_seconds", 60)
+    mqtt_enabled = mqtt_config.get("enabled", False)
 
     publisher = None
     cycle = 0
@@ -62,7 +65,7 @@ def run_service(
     print(f"Intervallo: {interval:g} secondi")
     print(
         "MQTT: abilitato"
-        if mqtt_config.get("enabled", False)
+        if mqtt_enabled
         else "MQTT: disabilitato"
     )
 
@@ -102,7 +105,7 @@ def run_service(
                     "hPa",
                 )
 
-                if mqtt_config.get("enabled", False):
+                if mqtt_enabled:
                     try:
                         if publisher is None:
                             publisher_options = {
@@ -112,28 +115,42 @@ def run_service(
                             }
                             publisher = MqttPublisher(publisher_options)
 
-                        if (
-                            publisher.client is None
-                            or not publisher.client.is_connected()
-                        ):
+                        # Un client già creato viene mantenuto anche quando
+                        # il broker è irraggiungibile: Paho gestisce il retry.
+                        # Si riprova connect() solo se l'avvio del client
+                        # non è riuscito e il client non esiste.
+                        if publisher.client is None:
                             publisher.connect()
 
-                        publisher.publish_measurements(metrics)
-                        print("Misure pubblicate su MQTT.")
+                        if (
+                            publisher.connected.is_set()
+                            and publisher.client is not None
+                            and publisher.client.is_connected()
+                        ):
+                            publisher.publish_measurements(metrics)
+                            print("Misure pubblicate su MQTT.")
+                        else:
+                            print(
+                                "MQTT non connesso: acquisizione Davis "
+                                "regolarmente completata, pubblicazione "
+                                "rimandata."
+                            )
 
-                    except (MqttError, ValueError, RuntimeError, OSError) as exc:
+                    except (
+                        MqttError,
+                        ValueError,
+                        RuntimeError,
+                        OSError,
+                    ) as exc:
                         print(
                             f"ATTENZIONE MQTT: {exc}",
                             file=sys.stderr,
+                            flush=True,
                         )
 
-                        if publisher is not None:
-                            with suppress(
-                                MqttError,
-                                OSError,
-                                RuntimeError,
-                            ):
-                                publisher.disconnect()
+                        # Non chiamare disconnect() qui:
+                        # il client deve restare attivo per la
+                        # riconnessione automatica gestita da Paho.
 
             except (
                 DavisConnectionError,
@@ -143,6 +160,7 @@ def run_service(
                 print(
                     f"ERRORE acquisizione: {exc}",
                     file=sys.stderr,
+                    flush=True,
                 )
 
             if max_cycles is not None and cycle >= max_cycles:
@@ -153,7 +171,7 @@ def run_service(
 
     finally:
         if publisher is not None:
-            with suppress(MqttError, OSError, RuntimeError):
+            with suppress(MqttError, OSError, RuntimeError, ValueError):
                 publisher.disconnect()
 
         print("\nDavis Weather Collector - servizio arrestato")
@@ -192,4 +210,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-

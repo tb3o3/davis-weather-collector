@@ -2,8 +2,10 @@
 
 import json
 import math
+import sys
 import threading
 from collections.abc import Mapping
+from contextlib import suppress
 
 import paho.mqtt.client as mqtt
 
@@ -52,11 +54,13 @@ class MqttConfigurationError(MqttError):
 
 
 class MqttPublisher:
-    """Gestisce MQTT e Home Assistant Discovery."""
+    """Gestisce MQTT, riconnessione automatica e Home Assistant Discovery."""
 
     def __init__(self, config: Mapping):
         if not isinstance(config, Mapping):
-            raise MqttConfigurationError("La configurazione MQTT deve essere una mappa")
+            raise MqttConfigurationError(
+                "La configurazione MQTT deve essere una mappa"
+            )
 
         self.host = config.get("host")
         self.port = config.get("port", 1883)
@@ -73,7 +77,11 @@ class MqttPublisher:
         if not isinstance(self.host, str) or not self.host.strip():
             raise MqttConfigurationError("host MQTT obbligatorio")
 
-        if isinstance(self.port, bool) or not isinstance(self.port, int) or not 1 <= self.port <= 65535:
+        if (
+            isinstance(self.port, bool)
+            or not isinstance(self.port, int)
+            or not 1 <= self.port <= 65535
+        ):
             raise MqttConfigurationError("port MQTT non valida")
 
         if isinstance(self.qos, bool) or self.qos not in (0, 1, 2):
@@ -86,7 +94,12 @@ class MqttPublisher:
             ("topic_prefix", self.topic_prefix),
             ("discovery_prefix", self.discovery_prefix),
         ):
-            if not isinstance(value, str) or not value.strip() or "+" in value or "#" in value:
+            if (
+                not isinstance(value, str)
+                or not value.strip()
+                or "+" in value
+                or "#" in value
+            ):
                 raise MqttConfigurationError(f"{name} non valido")
 
         for name, value in (
@@ -107,11 +120,20 @@ class MqttPublisher:
         self.host = self.host.strip()
         self.connected = threading.Event()
         self.client = None
+        self._loop_started = False
+        self._stopping = False
 
         self.state_topic = f"{self.topic_prefix}/state"
         self.availability_topic = f"{self.topic_prefix}/availability"
 
+    def _log_warning(self, message):
+        print(f"ATTENZIONE MQTT: {message}", file=sys.stderr, flush=True)
+
     def _publish(self, topic, payload, retain=True):
+        """Pubblica e attende la conferma, dal thread del collector."""
+        if self.client is None:
+            raise MqttError("Client MQTT non inizializzato")
+
         info = self.client.publish(
             topic,
             payload,
@@ -120,12 +142,43 @@ class MqttPublisher:
         )
 
         if info.rc != mqtt.MQTT_ERR_SUCCESS:
-            raise MqttError(f"Pubblicazione MQTT fallita sul topic {topic}")
+            raise MqttError(
+                f"Pubblicazione MQTT fallita sul topic {topic}"
+            )
 
         info.wait_for_publish(timeout=self.connect_timeout)
 
         if not info.is_published():
-            raise MqttError(f"Timeout pubblicazione MQTT sul topic {topic}")
+            raise MqttError(
+                f"Timeout pubblicazione MQTT sul topic {topic}"
+            )
+
+    def _publish_nonblocking(self, topic, payload, retain=True):
+        """Accoda un messaggio senza bloccare il thread di rete Paho."""
+        if self.client is None:
+            return False
+
+        try:
+            info = self.client.publish(
+                topic,
+                payload,
+                qos=self.qos,
+                retain=retain,
+            )
+
+            if info.rc != mqtt.MQTT_ERR_SUCCESS:
+                self._log_warning(
+                    f"Impossibile accodare il messaggio sul topic {topic}"
+                )
+                return False
+
+            return True
+
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._log_warning(
+                f"Errore pubblicazione non bloccante su {topic}: {exc}"
+            )
+            return False
 
     def _discovery_payload(self, key, definition):
         name, unit, device_class, state_class = definition
@@ -162,7 +215,8 @@ class MqttPublisher:
 
         return payload
 
-    def _publish_discovery(self):
+    def _publish_discovery_nonblocking(self):
+        """Accoda i messaggi Discovery dopo ogni connessione riuscita."""
         for key, definition in SENSORS.items():
             topic = (
                 f"{self.discovery_prefix}/sensor/"
@@ -172,63 +226,132 @@ class MqttPublisher:
                 self._discovery_payload(key, definition),
                 ensure_ascii=False,
             )
-            self._publish(topic, payload, retain=True)
+
+            if not self._publish_nonblocking(topic, payload, retain=True):
+                break
+
+    def _on_connect(self, client, userdata, flags, reason_code, properties):
+        """Callback Paho eseguita a ogni connessione o riconnessione."""
+        if self._stopping:
+            return
+
+        if reason_code != 0:
+            self.connected.clear()
+            self._log_warning(
+                f"Il broker ha rifiutato la connessione: {reason_code}"
+            )
+            return
+
+        self.connected.set()
+        print("MQTT: connessione al broker ripristinata.", flush=True)
+
+        # Queste pubblicazioni devono restare non bloccanti:
+        # la callback viene eseguita dal thread di rete Paho.
+        self._publish_nonblocking(
+            self.availability_topic,
+            "online",
+            retain=True,
+        )
+        self._publish_discovery_nonblocking()
+
+    def _on_disconnect(
+        self,
+        client,
+        userdata,
+        disconnect_flags,
+        reason_code,
+        properties,
+    ):
+        """Callback Paho alla perdita della connessione."""
+        self.connected.clear()
+
+        if not self._stopping:
+            self._log_warning(
+                f"Connessione al broker persa: {reason_code}. "
+                "Paho tenterà automaticamente di riconnettersi."
+            )
+
+    def _on_connect_fail(self, client, userdata):
+        """Callback Paho quando un tentativo di connessione fallisce."""
+        if not self._stopping:
+            self._log_warning(
+                "Tentativo di connessione al broker non riuscito. "
+                "Nuovo tentativo automatico in programma."
+            )
 
     def connect(self):
-        """Connette al broker, imposta la disponibilità e registra i sensori."""
+        """Avvia il client e lascia a Paho la gestione delle connessioni."""
+        if self.client is not None:
+            return
+
+        self._stopping = False
+        self.connected.clear()
+
         try:
-            self.client = mqtt.Client(
+            client = mqtt.Client(
                 callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
                 client_id=self.client_id,
                 protocol=mqtt.MQTTv311,
             )
 
             if self.username is not None or self.password is not None:
-                self.client.username_pw_set(self.username, self.password)
+                client.username_pw_set(self.username, self.password)
 
-            self.client.will_set(
+            client.will_set(
                 self.availability_topic,
                 payload="offline",
                 qos=self.qos,
                 retain=True,
             )
 
-            def on_connect(client, userdata, flags, reason_code, properties):
-                if reason_code == 0:
-                    self.connected.set()
-                else:
-                    self.connected.clear()
+            client.on_connect = self._on_connect
+            client.on_disconnect = self._on_disconnect
+            client.on_connect_fail = self._on_connect_fail
 
-            self.client.on_connect = on_connect
-            self.client.connect(
+            # Riconnessione automatica progressiva: da 5 a 30 secondi.
+            client.reconnect_delay_set(min_delay=5, max_delay=30)
+
+            self.client = client
+
+            # Non blocca il collector se il broker non è disponibile.
+            client.connect_async(
                 self.host,
                 self.port,
                 keepalive=int(self.keepalive),
             )
-            self.client.loop_start()
 
-            if not self.connected.wait(timeout=self.connect_timeout):
-                raise MqttError("Timeout durante la connessione al broker MQTT")
+            result = client.loop_start()
 
-            if not self.client.is_connected():
-                raise MqttError("Connessione al broker MQTT rifiutata")
+            if result != mqtt.MQTT_ERR_SUCCESS:
+                raise MqttError(
+                    f"Impossibile avviare il loop MQTT: codice {result}"
+                )
 
-            self._publish(self.availability_topic, "online")
-            self._publish_discovery()
+            self._loop_started = True
 
-        except MqttError:
+            print(
+                "MQTT: client avviato; connessione e riconnessione automatiche.",
+                flush=True,
+            )
+
+        except (MqttError, OSError, ValueError, RuntimeError) as exc:
             self.disconnect()
-            raise
-        except (OSError, ValueError, RuntimeError) as exc:
-            self.disconnect()
-            raise MqttError(f"Connessione MQTT non riuscita: {exc}") from exc
+            if isinstance(exc, MqttError):
+                raise
+            raise MqttError(
+                f"Avvio del client MQTT non riuscito: {exc}"
+            ) from exc
 
     def publish_measurements(self, measurements: Mapping):
         """Pubblica tutte le misure in un unico messaggio JSON."""
         if not isinstance(measurements, Mapping):
             raise ValueError("measurements deve essere una mappa")
 
-        if self.client is None or not self.client.is_connected():
+        if (
+            self.client is None
+            or not self.connected.is_set()
+            or not self.client.is_connected()
+        ):
             raise MqttError("Publisher MQTT non connesso")
 
         payload_data = {}
@@ -257,15 +380,32 @@ class MqttPublisher:
         self._publish(self.state_topic, payload, retain=self.retain)
 
     def disconnect(self):
-        """Chiude ordinatamente la connessione MQTT."""
-        if self.client is None:
+        """Arresta il client e chiude ordinatamente il loop Paho."""
+        client = self.client
+
+        if client is None:
+            self.connected.clear()
             return
 
+        self._stopping = True
+
         try:
-            if self.client.is_connected():
-                self._publish(self.availability_topic, "offline")
-                self.client.disconnect()
+            if self.connected.is_set() and client.is_connected():
+                with suppress(MqttError, OSError, RuntimeError, ValueError):
+                    self._publish(
+                        self.availability_topic,
+                        "offline",
+                        retain=True,
+                    )
+
+            with suppress(OSError, RuntimeError, ValueError):
+                client.disconnect()
+
         finally:
-            self.client.loop_stop()
+            if self._loop_started:
+                with suppress(RuntimeError, ValueError):
+                    client.loop_stop()
+
+            self._loop_started = False
             self.client = None
             self.connected.clear()

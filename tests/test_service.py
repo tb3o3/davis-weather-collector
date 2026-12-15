@@ -1,9 +1,8 @@
-
 """Test del servizio continuativo Davis Weather Collector."""
 
 import threading
 import unittest
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 from app.collector.service import run_service
 from app.collector.connection import DavisConnectionError
@@ -133,11 +132,19 @@ class TestCollectorService(unittest.TestCase):
         convert.return_value = self.metrics
 
         publisher = publisher_class.return_value
-        publisher.client = MagicMock()
+        publisher.client = None
 
-        # Primo ciclo: non connesso.
-        # Secondo ciclo: connessione già attiva.
-        publisher.client.is_connected.side_effect = [False, True]
+        client = MagicMock()
+        client.is_connected.return_value = True
+
+        def connect():
+            publisher.client = client
+
+        publisher.connect.side_effect = connect
+
+        # Primo ciclo: broker non ancora connesso.
+        # Secondo ciclo: connessione ripristinata.
+        publisher.connected.is_set.side_effect = [False, True]
 
         stop_event = MagicMock()
         stop_event.is_set.return_value = False
@@ -153,9 +160,11 @@ class TestCollectorService(unittest.TestCase):
         publisher_class.assert_called_once()
         publisher.connect.assert_called_once()
 
-        self.assertEqual(
-            publisher.publish_measurements.call_args_list,
-            [call(self.metrics), call(self.metrics)],
+        # L'acquisizione Davis avviene in entrambi i cicli,
+        # ma la pubblicazione soltanto quando MQTT è connesso.
+        self.assertEqual(receive.call_count, 2)
+        publisher.publish_measurements.assert_called_once_with(
+            self.metrics,
         )
 
         publisher.disconnect.assert_called_once()
@@ -191,9 +200,18 @@ class TestCollectorService(unittest.TestCase):
         convert.return_value = self.metrics
 
         publisher = publisher_class.return_value
-        publisher.client = MagicMock()
-        publisher.client.is_connected.return_value = False
+        publisher.client = None
+        publisher.connected.is_set.return_value = True
 
+        client = MagicMock()
+        client.is_connected.return_value = True
+
+        def connect():
+            publisher.client = client
+
+        publisher.connect.side_effect = connect
+
+        # La prima pubblicazione fallisce, la seconda riesce.
         publisher.publish_measurements.side_effect = [
             RuntimeError("Errore simulato"),
             None,
@@ -216,9 +234,11 @@ class TestCollectorService(unittest.TestCase):
             2,
         )
 
-        self.assertEqual(publisher.connect.call_count, 2)
-        publisher.disconnect.assert_called()
+        # Il client viene inizializzato una sola volta e non
+        # viene distrutto a causa dell'errore temporaneo.
+        publisher.connect.assert_called_once()
+        publisher.disconnect.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
-

@@ -6,6 +6,17 @@ saranno documentate in questo file.
 Il formato segue le convenzioni di Keep a Changelog.
 Le versioni utilizzano Semantic Versioning.
 
+## [0.3.0] - 2026-12-15
+
+### Added
+- Riconnessione MQTT automatica al ripristino del broker, con intervallo progressivo da 5 a 30 secondi.
+- Ripubblicazione automatica dello stato di disponibilità e delle configurazioni Home Assistant MQTT Discovery dopo ogni riconnessione.
+
+### Changed
+- L'acquisizione dei dati Davis prosegue indipendentemente dalla disponibilità temporanea del broker MQTT.
+- Migliorata la gestione degli errori di connessione e pubblicazione MQTT, evitando di interrompere il servizio in caso di disconnessioni temporanee.
+
+
 ## [0.2.2] - 2026-12-12
 
 ### Fixed
