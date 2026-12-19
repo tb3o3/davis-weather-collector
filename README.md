@@ -1,6 +1,6 @@
 # Davis Weather Collector
 
-**Versione:** 0.2.0
+**Versione:** 0.3.1
 **Autore:** Davide Spaccatrosi
 **Copyright © 2026 Davide Spaccatrosi**
 
@@ -721,8 +721,11 @@ La procedura:
 5. Ricrea l'ambiente virtuale Python.
 6. Installa le dipendenze definite in `requirements.lock`.
 7. Verifica le dipendenze, la compilazione e gli import dell'applicazione.
-8. Verifica l'unità systemd.
-9. Attiva la nuova versione soltanto dopo il superamento dei controlli.
+8. Prepara il nuovo updater in staging e ne verifica la sintassi Bash.
+9. Verifica l'unità systemd.
+10. Attiva la nuova applicazione e l'unità systemd.
+11. Verifica il funzionamento del servizio.
+12. Sostituisce atomicamente l'updater installato dopo il superamento dei controlli.
 
 La configurazione locale e i dati vengono preservati e non sono sovrascritti dai sorgenti della nuova release.
 
@@ -730,7 +733,9 @@ Se il servizio era attivo prima dell'aggiornamento, viene riavviato dopo l'attiv
 
 Lo stato di abilitazione all'avvio automatico del servizio non viene modificato.
 
-In caso di errore durante l'attivazione, il sistema tenta automaticamente di ripristinare la versione precedente.
+In caso di errore durante l'attivazione, il sistema tenta automaticamente di ripristinare la versione precedente dell'applicazione, dell'unità systemd e dello stato del servizio.
+
+L'updater precedente viene mantenuto fino al completamento dell'attivazione della nuova versione.
 
 ### 12.4 Rollback manuale
 
@@ -814,7 +819,8 @@ davis-weather-collector/
 │   ├── test_mqtt.py
 │   ├── test_mqtt_integration.py
 │   ├── test_sensors.py
-│   └── test_service.py
+│   ├── test_service.py
+│   └── test_update.py
 ├── .gitignore
 ├── CHANGELOG.md
 ├── install.sh
@@ -833,9 +839,9 @@ Lo script `update.sh` viene installato separatamente e non viene copiato nella d
 
 ## 15. Stato del progetto
 
-**Versione 0.2.0 – Preparazione della release**
+**Versione 0.3.1 – In preparazione**
 
-La versione 0.2.0 comprende le funzionalità applicative già presenti nella 0.1.0 e gli aggiornamenti alla procedura di installazione e gestione del container.
+La versione 0.3.1 comprende le funzionalità applicative introdotte nelle versioni precedenti e gli aggiornamenti alla riconnessione MQTT e alla procedura di aggiornamento automatico.
 
 Sono implementati:
 
@@ -847,7 +853,9 @@ Sono implementati:
 - Pubblicazione MQTT.
 - Home Assistant MQTT Discovery.
 - Servizio continuativo systemd.
-- Gestione degli errori e delle riconnessioni MQTT.
+- Riconnessione MQTT automatica con intervallo progressivo da 5 a 30 secondi.
+- Ripubblicazione dello stato availability e della configurazione MQTT Discovery dopo la riconnessione.
+- Acquisizione meteorologica indipendente dalla disponibilità del broker MQTT.
 - Test automatici nell'ambiente di sviluppo.
 - Installazione automatizzata su Proxmox VE tramite container LXC Debian 13 non privilegiato.
 - Installazione applicativa su Debian 13.
@@ -857,45 +865,15 @@ Sono implementati:
 - Script di aggiornamento applicativo basato sulle release GitHub.
 - Backup preventivo e rotazione degli archivi.
 - Ripristino manuale di una versione precedente.
-- Meccanismo di rollback automatico in caso di errore durante l'attivazione.
-- Configurazione dell'accesso SSH root tramite password.
-- Generazione automatica delle chiavi host SSH mancanti.
-- Abilitazione del servizio SSH.
-- Configurazione dell'autologin root nella console del container LXC.
-- Installazione del banner informativo all'accesso.
+- Preparazione in staging e verifica dell'applicazione prima dell'attivazione.
+- Preparazione e verifica sintattica del nuovo updater.
+- Sostituzione atomica dell'updater dopo l'attivazione e la verifica del servizio.
+- Rollback transazionale dell'applicazione e dell'unità systemd in caso di errore.
+- Ripristino dello stato precedente del servizio durante il rollback.
 
-La suite automatica è stata verificata durante lo sviluppo.
+La suite automatica comprende test dedicati all'avvio della procedura di aggiornamento e del rollback.
 
-Lo script di aggiornamento è stato sottoposto a verifiche in ambiente temporaneo, compresi:
-
-- Creazione dei backup.
-- Verifica dei checksum.
-- Rotazione degli archivi.
-- Preparazione della nuova versione.
-- Verifica delle dipendenze.
-- Ripristino completo di una versione precedente.
-- Conservazione della configurazione e dei dati locali.
-- Verifica del comportamento del servizio quando precedentemente fermo.
-
-La procedura aggiornata di creazione del container e installazione applicativa è stata verificata su un container LXC di prova in ambiente Proxmox.
-
-Durante la verifica sono stati controllati:
-
-- Creazione del container Debian 13 non privilegiato.
-- Installazione applicativa.
-- Presenza e permessi della configurazione.
-- Disponibilità dell'ambiente virtuale e delle dipendenze Python per l'utente `davis`.
-- Configurazione SSH per l'accesso root tramite password.
-- Generazione delle chiavi host SSH.
-- Abilitazione e funzionamento del servizio SSH.
-- Accesso automatico root alla console Proxmox.
-- Visualizzazione del banner informativo.
-
-L'aggiornamento completo dalla versione 0.1.0 alla versione 0.2.0 nel container LXC di esercizio deve ancora essere verificato.
-
-La prima acquisizione reale e il successivo esercizio continuativo nell'ambiente di destinazione sono ancora da validare.
-
-L'interfaccia web di gestione e le funzionalità avanzate di amministrazione non fanno parte della versione 0.2.0.
+La versione 0.3.1 è in preparazione e deve ancora essere sottoposta alle verifiche finali prima della pubblicazione.
 
 ## 16. Licenza
 

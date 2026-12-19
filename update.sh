@@ -9,6 +9,7 @@ REPOSITORY="tb3o3/davis-weather-collector"
 API_URL="https://api.github.com/repos/${REPOSITORY}/releases/latest"
 BACKUP_DIR="${DWC_BACKUP_DIR:-/var/backups/${APP_NAME}}"
 SYSTEMD_UNIT_FILE="${DWC_SYSTEMD_UNIT_FILE:-/etc/systemd/system/${SERVICE_NAME}}"
+UPDATER_FILE="${DWC_UPDATER_FILE:-/usr/local/sbin/${APP_NAME}}"
 UPDATE_DIR="${DWC_UPDATE_DIR:-/var/tmp/${APP_NAME}-updates}"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -16,6 +17,7 @@ RELEASE_WORK_DIR=""
 RELEASE_SOURCE_DIR=""
 STAGED_APP_DIR=""
 STAGED_UNIT_FILE=""
+STAGED_UPDATER_FILE=""
 BACKUP_ARCHIVE=""
 PREVIOUS_APP_DIR=""
 
@@ -42,7 +44,9 @@ cleanup() {
         return
     fi
     for path in "${TEMP_PATHS[@]:-}"; do
-        [[ -n "${path}" ]] && rm -rf -- "${path}" 2>/dev/null || true
+        if [[ -n "${path}" ]]; then
+            rm -rf -- "${path}" 2>/dev/null || true
+        fi
     done
 }
 
@@ -50,6 +54,37 @@ trap cleanup EXIT
 
 register_temp() {
     TEMP_PATHS+=("$1")
+}
+
+ensure_service_active_after_abort() {
+    local was_active="$1"
+    local attempt
+
+    (( was_active == 1 )) || return 0
+
+    if systemctl is-active --quiet "${SERVICE_NAME}"; then
+        log "Il servizio risulta già attivo."
+        return 0
+    fi
+
+    log "Tentativo di ripristino dello stato attivo del servizio..."
+
+    if ! systemctl start "${SERVICE_NAME}"; then
+        PRESERVE_TEMP=1
+        warn "Impossibile avviare il servizio durante il ripristino."
+    fi
+
+    for ((attempt = 1; attempt <= 30; attempt++)); do
+        if systemctl is-active --quiet "${SERVICE_NAME}"; then
+            log "Servizio ripristinato correttamente."
+            return 0
+        fi
+
+        sleep 1
+    done
+
+    PRESERVE_TEMP=1
+    return 1
 }
 
 require_root() {
@@ -479,6 +514,7 @@ PY
 
     for required_path in \
         "VERSION" \
+        "update.sh" \
         "requirements.lock" \
         "app/collector/service.py" \
         "app/config/config.yaml.example" \
@@ -498,19 +534,18 @@ PY
     log "Sorgenti disponibili in: ${RELEASE_SOURCE_DIR}"
 }
 
+
 build_staged_application() {
     local source_dir="$1"
     local config_source="${2:-}"
     local app_parent
     local config_target
-    local staged_python
 
     [[ -d "${source_dir}" ]] || fail "Directory sorgente non trovata: ${source_dir}"
     [[ -f "${source_dir}/VERSION" ]] || fail "VERSION mancante nei sorgenti."
     [[ -f "${source_dir}/requirements.lock" ]] || fail "requirements.lock mancante."
     [[ -f "${source_dir}/app/config/config.yaml.example" ]] ||
         fail "Configurazione di esempio mancante."
-
     id "${SERVICE_USER}" >/dev/null 2>&1 ||
         fail "Utente di servizio non trovato: ${SERVICE_USER}"
 
@@ -527,10 +562,10 @@ build_staged_application() {
     register_temp "${STAGED_APP_DIR}"
 
     log "Copia dei sorgenti nella directory temporanea..."
-
     cp -a "${source_dir}/." "${STAGED_APP_DIR}/" ||
         fail "Copia dei sorgenti non riuscita."
 
+    # L'updater è installato separatamente in /usr/local/sbin.
     rm -f -- "${STAGED_APP_DIR}/update.sh"
 
     rm -rf -- \
@@ -549,7 +584,6 @@ build_staged_application() {
             fail "Configurazione da ripristinare non valida."
 
         rm -f -- "${config_target}"
-
         install -m 0640 "${config_source}" "${config_target}" ||
             fail "Copia della configurazione non riuscita."
     else
@@ -558,58 +592,46 @@ build_staged_application() {
     fi
 
     log "Creazione del virtual environment..."
-
     python3 -m venv "${STAGED_APP_DIR}/.venv" ||
         fail "Creazione del virtual environment non riuscita."
 
-    staged_python="${STAGED_APP_DIR}/.venv/bin/python"
-
     log "Installazione delle dipendenze bloccate..."
-
-    "${staged_python}" -m pip install \
-        --disable-pip-version-check \
-        --no-input \
-        --no-cache-dir \
+    "${STAGED_APP_DIR}/.venv/bin/python" -m pip install \
+        --disable-pip-version-check --no-input --no-cache-dir \
         -r "${STAGED_APP_DIR}/requirements.lock" ||
         fail "Installazione delle dipendenze non riuscita."
 
-    "${staged_python}" -m pip check ||
+    "${STAGED_APP_DIR}/.venv/bin/python" -m pip check ||
         fail "Verifica delle dipendenze non riuscita."
 
     log "Compilazione dei moduli Python..."
-
-    "${staged_python}" -m compileall -q "${STAGED_APP_DIR}/app" ||
+    "${STAGED_APP_DIR}/.venv/bin/python" -m compileall -q "${STAGED_APP_DIR}/app" ||
         fail "Compilazione dei moduli Python non riuscita."
 
-    log "Impostazione proprietà e permessi applicativi..."
-
+    log "Impostazione proprietà e permessi..."
     chown -R "root:${SERVICE_GROUP}" "${STAGED_APP_DIR}" ||
         fail "Assegnazione della proprietà dei file non riuscita."
 
-    find "${STAGED_APP_DIR}" \
-        -type d \
-        -exec chmod 0750 {} + ||
+    find "${STAGED_APP_DIR}" -type d -exec chmod 0750 {} + ||
         fail "Impostazione dei permessi delle directory non riuscita."
 
-    find "${STAGED_APP_DIR}" \
-        -type f ! -perm /111 \
-        -exec chmod 0640 {} + ||
-        fail "Impostazione dei permessi dei file non eseguibili non riuscita."
+    find "${STAGED_APP_DIR}" -type f ! -perm /111 -exec chmod 0640 {} + ||
+        fail "Impostazione dei permessi dei file non riuscita."
 
-    find "${STAGED_APP_DIR}" \
-        -type f -perm /111 \
-        -exec chmod 0750 {} + ||
-        fail "Impostazione dei permessi dei file eseguibili non riuscita."
+    find "${STAGED_APP_DIR}" -type f -perm /111 -exec chmod 0750 {} + ||
+        fail "Impostazione dei permessi degli eseguibili non riuscita."
 
-    log "Verifica dipendenze e import come utente ${SERVICE_USER}..."
+    # La configurazione è leggibile da root e dal gruppo del servizio.
+    chmod 0640 "${config_target}" ||
+        fail "Impostazione dei permessi della configurazione non riuscita."
 
-    runuser -u "${SERVICE_USER}" -- \
-        env \
-            PYTHONDONTWRITEBYTECODE=1 \
-            PYTHONPATH="${STAGED_APP_DIR}" \
-            "${staged_python}" -c '
-import yaml
-import paho.mqtt.client
+    log "Verifica degli import con l'utente del servizio..."
+    (
+        cd "${STAGED_APP_DIR}"
+
+        runuser -u "${SERVICE_USER}" -- \
+            env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="${STAGED_APP_DIR}" \
+            "${STAGED_APP_DIR}/.venv/bin/python" -c '
 import app.collector.connection
 import app.collector.crc
 import app.collector.loop2
@@ -618,11 +640,42 @@ import app.collector.sensors
 import app.collector.service
 import app.config.loader
 import app.mqtt.publisher
+import yaml
+import paho.mqtt.client
+print("Import dei moduli completato.")
+'
+    ) || fail "Verifica degli import con l'utente del servizio non riuscita."
 
-print("Dipendenze e import verificati come utente davis.")
-' || fail "Verifica dell'applicazione come utente ${SERVICE_USER} non riuscita."
+    log "Applicazione temporanea preparata: ${STAGED_APP_DIR}"
+}
 
-log "Applicazione temporanea preparata: ${STAGED_APP_DIR}"
+prepare_staged_updater() {
+    local source_file="$1"
+    local updater_dir
+
+    [[ -f "${source_file}" ]] ||
+        fail "Updater della release non trovato: ${source_file}"
+
+    updater_dir="$(dirname -- "${UPDATER_FILE}")"
+
+    install -d -o root -g root -m 0755 "${updater_dir}" ||
+        fail "Impossibile preparare la directory dell'updater."
+
+    STAGED_UPDATER_FILE="$(mktemp "${updater_dir}/.${APP_NAME}-updater.XXXXXX")" ||
+        fail "Impossibile creare il file temporaneo dell'updater."
+
+    register_temp "${STAGED_UPDATER_FILE}"
+
+    install -o root -g root -m 0755 "${source_file}" "${STAGED_UPDATER_FILE}" ||
+        fail "Preparazione del nuovo updater non riuscita."
+
+    bash -n "${STAGED_UPDATER_FILE}" ||
+        fail "Il nuovo updater contiene errori di sintassi."
+
+    [[ -x "${STAGED_UPDATER_FILE}" ]] ||
+        fail "Il nuovo updater non risulta eseguibile."
+
+    log "Nuovo updater preparato e verificato."
 }
 
 prepare_staged_unit() {
@@ -669,21 +722,47 @@ restore_transaction() {
     local failed_dir="$2"
     local old_unit="$3"
     local was_active="$4"
+
     local restore_failed=0
+    local app_restored=0
+    local unit_restored=0
+    local reload_ok=0
+    local unit_restore=""
 
     warn "Avvio del ripristino automatico..."
 
-    systemctl stop "${SERVICE_NAME}" >/dev/null 2>&1 || true
+    if ! systemctl stop "${SERVICE_NAME}"; then
+        warn "Impossibile arrestare il servizio: ripristino automatico interrotto."
+        PRESERVE_TEMP=1
+        warn "ERRORE CRITICO: verificare manualmente lo stato del servizio e delle directory."
+        warn "Applicazione attiva: ${APP_DIR}"
+        warn "Versione precedente: ${previous_dir}"
+        warn "Nuova versione: ${failed_dir}"
+        return 1
+    fi
 
-    if [[ -d "${APP_DIR}" ]]; then
-        if ! mv -T -- "${APP_DIR}" "${failed_dir}"; then
+    # Sposta la nuova applicazione fuori dal percorso attivo.
+    if [[ -e "${APP_DIR}" || -L "${APP_DIR}" ]]; then
+        if [[ -e "${failed_dir}" || -L "${failed_dir}" ]]; then
+            warn "Percorso temporaneo di recupero già esistente: ${failed_dir}"
+            restore_failed=1
+        elif mv -T -- "${APP_DIR}" "${failed_dir}"; then
+            :
+        else
             warn "Impossibile spostare la nuova applicazione fuori dal percorso attivo."
             restore_failed=1
         fi
     fi
 
+    # Ripristina la precedente applicazione soltanto se il percorso
+    # attivo è libero.
     if [[ -d "${previous_dir}" ]]; then
-        if ! mv -T -- "${previous_dir}" "${APP_DIR}"; then
+        if [[ -e "${APP_DIR}" || -L "${APP_DIR}" ]]; then
+            warn "Il percorso applicativo è ancora occupato: impossibile ripristinare la versione precedente."
+            restore_failed=1
+        elif mv -T -- "${previous_dir}" "${APP_DIR}"; then
+            app_restored=1
+        else
             warn "Impossibile ripristinare la directory applicativa precedente."
             restore_failed=1
         fi
@@ -692,13 +771,16 @@ restore_transaction() {
         restore_failed=1
     fi
 
+    # Ripristina l'unità systemd in modo atomico.
     if [[ -f "${old_unit}" ]]; then
-        local unit_restore="${SYSTEMD_UNIT_FILE}.restore.$$"
-        if install -m 0644 "${old_unit}" "${unit_restore}" &&
-           mv -f -- "${unit_restore}" "${SYSTEMD_UNIT_FILE}"; then
-            :
+        unit_restore="${SYSTEMD_UNIT_FILE}.restore.$$"
+
+        if install -o root -g root -m 0644 "${old_unit}" "${unit_restore}" &&
+           mv -fT -- "${unit_restore}" "${SYSTEMD_UNIT_FILE}"; then
+            unit_restored=1
         else
             warn "Impossibile ripristinare l'unità systemd precedente."
+            rm -f -- "${unit_restore}" || true
             restore_failed=1
         fi
     else
@@ -706,35 +788,62 @@ restore_transaction() {
         restore_failed=1
     fi
 
-    systemctl daemon-reload || restore_failed=1
-
-    if (( was_active == 1 )); then
-        if ! systemctl start "${SERVICE_NAME}"; then
-            restore_failed=1
+    # Ricarica systemd soltanto dopo il ripristino dell'unità.
+    if (( unit_restored == 1 )); then
+        if systemctl daemon-reload; then
+            reload_ok=1
         else
-            local attempt
+            warn "Ricaricamento della configurazione systemd non riuscito."
+            restore_failed=1
+        fi
+    fi
 
-            for attempt in {1..30}; do
-                systemctl is-active --quiet "${SERVICE_NAME}" && break
-                sleep 1
-            done
+    # Riavvia il servizio esclusivamente se applicazione e unità
+    # precedenti sono state entrambe ripristinate.
+    if (( was_active == 1 )); then
+        if (( app_restored == 1 && unit_restored == 1 && reload_ok == 1 )); then
+            if systemctl start "${SERVICE_NAME}"; then
+                local attempt
 
-            if ! systemctl is-active --quiet "${SERVICE_NAME}"; then
-                warn "Il servizio precedente non risulta attivo dopo il ripristino."
+                for attempt in {1..30}; do
+                    systemctl is-active --quiet "${SERVICE_NAME}" && break
+                    sleep 1
+                done
+
+                if ! systemctl is-active --quiet "${SERVICE_NAME}"; then
+                    warn "Il servizio precedente non risulta attivo dopo il ripristino."
+                    restore_failed=1
+                fi
+            else
+                warn "Impossibile avviare il servizio precedente."
                 restore_failed=1
             fi
+        else
+            warn "Servizio non riavviato: ripristino di applicazione o unità systemd incompleto."
+            restore_failed=1
         fi
     fi
 
     if (( restore_failed == 0 )); then
-        rm -rf -- "${failed_dir}"
+        if [[ -e "${failed_dir}" || -L "${failed_dir}" ]]; then
+            if ! rm -rf -- "${failed_dir}"; then
+                warn "Versione precedente ripristinata, ma impossibile eliminare la directory temporanea: ${failed_dir}"
+            fi
+        fi
+
         log "Rollback automatico completato: versione precedente ripristinata."
         return 0
     fi
 
     PRESERVE_TEMP=1
+
     warn "ERRORE CRITICO: rollback incompleto."
-    warn "Controllare manualmente ${APP_DIR}, ${previous_dir}, ${failed_dir} e ${SYSTEMD_UNIT_FILE}."
+    warn "Controllare manualmente:"
+    warn "Applicazione attiva: ${APP_DIR}"
+    warn "Versione precedente: ${previous_dir}"
+    warn "Nuova versione: ${failed_dir}"
+    warn "Unità systemd: ${SYSTEMD_UNIT_FILE}"
+
     return 1
 }
 
@@ -743,6 +852,7 @@ activate_staged_application() {
     local staged_unit="$2"
     local work_dir="$3"
     local was_active="$4"
+    local staged_updater="${5:-}"
 
     local timestamp
     local old_unit
@@ -754,6 +864,17 @@ activate_staged_application() {
     [[ -f "${staged_unit}" ]] || fail "Unità systemd temporanea non trovata."
     [[ -d "${APP_DIR}" ]] || fail "Applicazione installata non trovata."
     [[ -f "${SYSTEMD_UNIT_FILE}" ]] || fail "Unità systemd installata non trovata."
+
+    if [[ -n "${staged_updater}" ]]; then
+        [[ -f "${staged_updater}" && -x "${staged_updater}" ]] ||
+            fail "Nuovo updater temporaneo non valido."
+
+        [[ -f "${UPDATER_FILE}" && ! -L "${UPDATER_FILE}" ]] ||
+            fail "Updater installato non trovato o non valido."
+
+        [[ "$(dirname -- "${staged_updater}")" == "$(dirname -- "${UPDATER_FILE}")" ]] ||
+            fail "Updater temporaneo e destinazione non si trovano nella stessa directory."
+    fi
 
     timestamp="$(date -u +%Y%m%d-%H%M%S)"
     PREVIOUS_APP_DIR="${APP_DIR}.previous-${timestamp}-$$"
@@ -768,27 +889,24 @@ activate_staged_application() {
     if (( was_active == 1 )); then
         log "Arresto del servizio prima dell'aggiornamento..."
         if ! systemctl stop "${SERVICE_NAME}"; then
-            systemctl start "${SERVICE_NAME}" >/dev/null 2>&1 || true
+            ensure_service_active_after_abort "${was_active}" ||
+                fail "ERRORE CRITICO: impossibile ripristinare lo stato attivo del servizio dopo il fallimento dell'arresto."
             fail "Arresto del servizio non riuscito. Aggiornamento annullato."
         fi
     fi
 
     log "Conservazione della versione applicativa precedente..."
     if ! mv -T -- "${APP_DIR}" "${PREVIOUS_APP_DIR}"; then
-        if (( was_active == 1 )); then
-            systemctl start "${SERVICE_NAME}" >/dev/null 2>&1 || true
-        fi
+        ensure_service_active_after_abort "${was_active}" ||
+            fail "ERRORE CRITICO: impossibile ripristinare lo stato attivo del servizio dopo il fallimento dello spostamento."
         fail "Impossibile spostare l'applicazione precedente."
     fi
 
     log "Attivazione della nuova applicazione..."
     if ! mv -T -- "${staged_app}" "${APP_DIR}"; then
-        mv -T -- "${PREVIOUS_APP_DIR}" "${APP_DIR}" ||
-            fail "ERRORE CRITICO: impossibile ripristinare la directory applicativa precedente."
-        if (( was_active == 1 )); then
-            systemctl start "${SERVICE_NAME}" >/dev/null 2>&1 || true
-        fi
-        fail "Attivazione della nuova applicazione non riuscita."
+        restore_transaction "${PREVIOUS_APP_DIR}" "${failed_dir}" "${old_unit}" "${was_active}" ||
+            fail "ERRORE CRITICO: attivazione fallita e rollback incompleto."
+        fail "Attivazione della nuova applicazione non riuscita. Versione precedente ripristinata."
     fi
 
     log "Installazione della nuova unità systemd..."
@@ -827,7 +945,20 @@ activate_staged_application() {
         log "Il servizio era fermo: rimane fermo anche dopo l'aggiornamento."
     fi
 
+    if [[ -n "${staged_updater}" ]]; then
+        log "Installazione atomica del nuovo updater..."
+
+        if ! mv -fT -- "${staged_updater}" "${UPDATER_FILE}"; then
+            restore_transaction "${PREVIOUS_APP_DIR}" "${failed_dir}" "${old_unit}" "${was_active}" ||
+                fail "ERRORE CRITICO: sostituzione updater fallita e rollback incompleto."
+            fail "Installazione del nuovo updater non riuscita. Versione precedente ripristinata."
+        fi
+
+        log "Nuovo updater installato correttamente."
+    fi
+
     log "Aggiornamento applicativo attivato correttamente."
+
     rm -rf -- "${PREVIOUS_APP_DIR}" ||
         warn "Non è stato possibile eliminare la vecchia directory: ${PREVIOUS_APP_DIR}"
 }
@@ -847,11 +978,15 @@ run_update() {
     local release_data
     local was_active=0
     local source_unit
+    local source_updater
 
     acquire_lock
 
     [[ -d "${APP_DIR}" ]] || fail "Applicazione non installata in ${APP_DIR}."
     [[ -f "${SYSTEMD_UNIT_FILE}" ]] || fail "Unità systemd non trovata in ${SYSTEMD_UNIT_FILE}."
+
+    [[ -f "${UPDATER_FILE}" && -x "${UPDATER_FILE}" && ! -L "${UPDATER_FILE}" ]] ||
+        fail "Updater installato non trovato o non valido: ${UPDATER_FILE}"
 
     local_version="$(get_local_version)"
     [[ "${local_version}" != "non installato" ]] || fail "Installazione locale non rilevata."
@@ -879,14 +1014,26 @@ run_update() {
     create_backup
 
     download_release "${LATEST_TAG}" "${LATEST_TARBALL_URL}"
-    build_staged_application "${RELEASE_SOURCE_DIR}" "${APP_DIR}/app/config/config.yaml"
+
+    build_staged_application \
+        "${RELEASE_SOURCE_DIR}" \
+        "${APP_DIR}/app/config/config.yaml"
+
+    source_updater="${RELEASE_SOURCE_DIR}/update.sh"
+    prepare_staged_updater "${source_updater}"
 
     source_unit="${RELEASE_SOURCE_DIR}/deploy/${SERVICE_NAME}"
     prepare_staged_unit "${source_unit}" "${STAGED_APP_DIR}" "${RELEASE_WORK_DIR}"
 
-    activate_staged_application "${STAGED_APP_DIR}" "${STAGED_UNIT_FILE}" "${RELEASE_WORK_DIR}" "${was_active}"
+    activate_staged_application \
+        "${STAGED_APP_DIR}" \
+        "${STAGED_UNIT_FILE}" \
+        "${RELEASE_WORK_DIR}" \
+        "${was_active}" \
+        "${STAGED_UPDATER_FILE}"
 
     prune_backups "${BACKUP_ARCHIVE}"
+
     log "Aggiornamento completato. Versione installata: ${LATEST_VERSION}"
 }
 

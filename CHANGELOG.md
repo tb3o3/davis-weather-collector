@@ -6,6 +6,20 @@ saranno documentate in questo file.
 Il formato segue le convenzioni di Keep a Changelog.
 Le versioni utilizzano Semantic Versioning.
 
+## [0.3.1] - 2026-12-19
+
+### Added
+- Aggiornamento automatico dell'updater insieme all'applicazione.
+- Test automatici per la procedura di aggiornamento e rollback.
+
+### Changed
+- Preparazione e verifica dell'updater in staging prima dell'attivazione.
+- Sostituzione atomica dell'updater dopo l'attivazione e la verifica del servizio.
+- Ripristino transazionale dell'applicazione, dell'unità systemd e dello stato del servizio.
+
+### Fixed
+- Ripristino dello stato del servizio in caso di interruzione durante l'aggiornamento.
+
 ## [0.3.0] - 2026-12-15
 
 ### Added
